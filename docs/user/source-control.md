@@ -1,6 +1,6 @@
 # Source control
 
-T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, Linear, and Jira Cloud to clone/publish repos, review and merge pull requests, manage issues, and watch CI.
+T3 Code integrates with GitHub, GitLab, Forgejo, Gitea, Bitbucket, Azure DevOps, GitCafe, Cursor Origin, TanStack Source, Tangled, Linear, and Jira Cloud to clone/publish repos, review and merge pull requests, manage issues, and watch CI.
 
 ## Connect an account
 
@@ -16,6 +16,7 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 | **GitCafe**         | Save a token in Settings, set `CAFE_TOKEN` (+ `CAFE_HOST`), or install `@gitcafe/cli` and run `cafe auth login --host https://git.cafe/api`. Line comments are not yet supported; stack merges/updates are native.                                                                                                                                                                                                        |
 | **Cursor Origin**   | Install [Origin CLI](https://cursor.com/docs/origin/cli) and run `origin auth login` (`origin auth setup-git` if push prompts for credentials). Uses private HTTPS repos; GitHub-mirrored PRs stay on GitHub.                                                                                                                                                                                                             |
 | **TanStack Source** | Save a token in Settings, set `SRC_TOKEN`, or run `src auth login --web`. Supports live CI logs, private PRs on public repos, and issues.                                                                                                                                                                                                                                                                                 |
+| **Tangled**         | Install [Tangled CLI (`tg`)](https://tangled.org/aly.codes/tg) v0.8.0 or later and run `tg auth login`. Add an SSH key under **Settings → Keys** on tangled.org for clone and push. Tangled has no private repositories, so published projects are public.                                                                                                                                                                |
 
 ### Several GitHub accounts
 
@@ -89,6 +90,33 @@ Without a supported hosting integration, the link is saved but its status cannot
 - **Watch / babysit a PR**: Ask an agent to watch or babysit a PR (or toggle it in **Linked items** / click the eye icon in thread details). The server checks watched PRs every 2 minutes. On hosts like Forgejo that offer separate check results but no live updates, it also polls running checks every 30 seconds. It wakes the agent on failed checks, passed required checks, new comments/reviews from others, conflicts, merge-queue drops, or merge/close.
   - Watched threads stay in the **Working** section while checks run (or until merge/close if the agent is waiting to act) and never auto-settle.
   - Watching stops automatically on merge/close, Stop, settle/archive, 10 comment-only wakes in a row, or 8 consecutive read failures. Subagents cannot watch PRs—the parent thread watches instead.
+
+### Tangled
+
+Install v0.8.0 or later of the [Tangled CLI (`tg`)](https://tangled.org/aly.codes/tg) and sign in:
+
+```bash
+tg auth login
+```
+
+After upgrading from an older release, sign in again if `tg` reports that OAuth permissions changed.
+
+Git push and clone use SSH, so add a key under **Settings → Keys** on tangled.org first.
+**Settings → Source Control → Tangled** holds the two values `tg` needs: the **knot** that hosts
+new repositories (`knot1.tangled.sh` by default) and the **appview** that resolves handles and
+repositories (`https://api.tangled.org` by default). If you previously saved
+`https://api.next.tangled.org`, update the Appview field. Leave a field blank to let `tg` use its
+own configuration in `~/.config/tg/config.toml`.
+
+Tangled has no private repositories, so a project published to it is public.
+
+T3 Code creates Tangled pull requests, and checks first that the branch does not already have an
+open one, so it will not make a second. The branch panel shows the pull request for the current
+branch. You can also browse and link pull requests from the **Pull requests** panel.
+Descriptions and authors are available; `tg` does not return comments, reviews, or commit activity.
+
+Checking out a pull request by reference is not available. Use
+**Open on Tangled**, or run `tg pr` yourself.
 
 ## GitHub stacks
 

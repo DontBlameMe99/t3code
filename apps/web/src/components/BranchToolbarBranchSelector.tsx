@@ -1032,6 +1032,7 @@ export function BranchToolbarBranchSelector({
             project={activeProject}
             branchPr={branchPr}
             branchSourceControlProvider={branchStatusQuery.data?.sourceControlProvider}
+            branch={branchPrBranch}
             onActed={() => branchStatusQuery.refresh()}
             composerTarget={composerTarget}
           />

@@ -177,6 +177,26 @@ describe("sourceControlClients.isSameChangeRequest", () => {
 });
 
 describe("sourceControlClients.recognizeRemote", () => {
+  const kindOfRemote = (url: string) => sourceControlClients.recognizeRemote(url)?.kind ?? null;
+
+  it("asks hosts in a fixed order when one hostname carries several hosts' labels", () => {
+    expect(kindOfRemote("https://gitea.github.example/o/r")).toBe("forgejo");
+    expect(kindOfRemote("https://forgejo.gitlab.example/o/r")).toBe("forgejo");
+    expect(kindOfRemote("https://gitlab.github.example/o/r")).toBe("github");
+    expect(kindOfRemote("https://bitbucket.gitlab.example/o/r")).toBe("gitlab");
+    expect(kindOfRemote("https://bitbucket.visualstudio.com/p/_git/r")).toBe("azure-devops");
+    expect(kindOfRemote("git@git.cafe:pingdotgg/t3code.git")).toBe("gitcafe");
+    for (const remote of [
+      "git@tangled.org:alice.example/repo",
+      "https://tangled.org/alice.example/repo.git",
+      "https://knot1.tangled.sh/alice.example/repo",
+      "ssh://git@knot.tangled.org/alice.example/repo.git",
+      "git@tangled.org:did:plc:abc123",
+    ]) {
+      expect(kindOfRemote(remote), remote).toBe("tangled");
+    }
+    expect(kindOfRemote("https://origin.cursor.com/acme/web.git")).toBe("cursor-origin");
+  });
   it("reads a remote no host claims as an unknown host, and a local path as no host", () => {
     expect(
       sourceControlClients.recognizeRemote("https://self-hosted.example.test:8443/group/repo.git"),
@@ -243,5 +263,47 @@ describe("appSignInTargetForRemote", () => {
         repository: "octocat/Hello-World",
       });
     }
+  });
+
+  it("skips hosts the app is not registered on", () => {
+    expect(appSignInTargetForRemote("https://ghe.acme.test/acme/web.git")).toBeNull();
+    expect(appSignInTargetForRemote("https://gitlab.com/acme/web.git")).toBeNull();
+  });
+
+  it("gives Tangled its own hostnames even though Forgejo claims /pulls/ everywhere", () => {
+    const kindOf = (url: string) => sourceControlClients.findByChangeRequestUrl(url)?.kind;
+    expect(kindOf("https://tangled.org/acme.example/web/pulls/7")).toBe("tangled");
+    expect(kindOf("https://knot1.tangled.sh/acme.example/web/pulls/7")).toBe("tangled");
+    expect(
+      sourceControlClients
+        .get("tangled")
+        .parseChangeRequestUrl(new URL("https://tangled.org/did:plc:abc123/pulls/7")),
+    ).toMatchObject({ repository: "did%3aplc%3aabc123", number: 7 });
+    // A knot the appview does not serve still falls through to the host that claims any domain.
+    expect(kindOf("https://forge.example/acme/web/pulls/7")).toBe("forgejo");
+    // A checkout from a knot still owns the appview's links to its pull requests.
+    const tangled = sourceControlClients.get("tangled");
+    const link = tangled.parseChangeRequestUrl(
+      new URL("https://tangled.org/acme.example/web/pulls/7"),
+    )!;
+    const knotCheckout = {
+      canonicalKey: "knot1.tangled.sh/acme.example/web",
+      displayName: "acme.example/web",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://knot1.tangled.sh/acme.example/web",
+      },
+    };
+    expect(tangled.isChangeRequestInRepository(knotCheckout, link)).toBe(true);
+    expect(tangled.canReadChangeRequestOnHost(knotCheckout, link)).toBe(true);
+  });
+
+  it("offers Tangled no change request actions, because no server provider backs them", () => {
+    expect(sourceControlClients.get("tangled").changeRequestActions.size).toBe(0);
+    // `tg pr checkout` takes a record key, not the number a pull request URL shows.
+    expect(
+      sourceControlClients.get("tangled").checkoutCommand({ number: 7, headBranch: "f" }),
+    ).toBeNull();
   });
 });

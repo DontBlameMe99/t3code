@@ -178,6 +178,31 @@ const clickButton = async (scope: ParentNode, label: string) =>
       .click();
   });
 
+it("keeps linked pull requests accessible when the displayed branch has no pull request", async () => {
+  await using screen = await setup();
+  state.pullRequests = [
+    {
+      host: "github.com",
+      repository: "owner/repo",
+      number: 1,
+      url: "https://github.com/owner/repo/pull/1",
+      source: "manual",
+      linkedAt: "2026-11-03T00:00:00Z",
+      snapshot: null,
+      stack: null,
+    },
+  ];
+  await act(async () => {
+    await screen.rerender(
+      <ThreadDetailsThreadPrRows threadRef={threadRef} project={null} branch="master" />,
+    );
+  });
+  await screen.getByRole("button", { name: "Show 1 more", exact: true }).click();
+  await expect.element(screen.getByRole("button", { name: /Pull request #1/ })).toBeVisible();
+  await screen.getByRole("button", { name: "Show less", exact: true }).click();
+  await vi.waitFor(() => expect(screen.container.textContent).not.toContain("#1"));
+});
+
 it("merges with the last selected merge method", async () => {
   await using screen = await setup();
   const { container } = screen;
