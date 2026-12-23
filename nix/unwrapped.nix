@@ -126,11 +126,9 @@ in {
     node -e '
       const fs = require("node:fs");
       const [destination, version] = process.argv.slice(1);
-      const { productName } = JSON.parse(fs.readFileSync("apps/desktop/package.json", "utf8"));
       const manifest = {
         name: "t3code",
         version,
-        productName,
         private: true,
         main: "apps/desktop/dist-electron/boot.cjs",
       };
