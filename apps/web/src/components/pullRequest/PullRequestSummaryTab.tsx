@@ -1315,19 +1315,23 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           <>
             {detail.commentsTruncated ? (
               <p className="mb-2 rounded-md border border-warning/30 bg-warning-surface px-2 py-1.5 text-xs">
-                {gt`${plural(
-                  { count: commentCount },
-                  {
-                    one: part`This conversation is only partially loaded. ${{ count: commentCount }} comment is loaded; open it on the host to read the rest.`,
-                    other: part`This conversation is only partially loaded. ${{ count: commentCount }} comments are loaded; open it on the host to read the rest.`,
-                  },
-                )}`}
+                {commentCount === 0
+                  ? gt`Comments are not available here. Open this pull request on the host to read them.`
+                  : gt`${plural(
+                      { count: commentCount },
+                      {
+                        one: part`This conversation is only partially loaded. ${{ count: commentCount }} comment is loaded; open it on the host to read the rest.`,
+                        other: part`This conversation is only partially loaded. ${{ count: commentCount }} comments are loaded; open it on the host to read the rest.`,
+                      },
+                    )}`}
               </p>
             ) : null}
             {items.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">
-                <T>No comments yet.</T>
-              </p>
+              detail.commentCount > 0 || detail.commentsTruncated ? null : (
+                <p className="py-2 text-xs text-muted-foreground">
+                  <T>No comments yet.</T>
+                </p>
+              )
             ) : filteredItems.length === 0 ? (
               <p className="py-2 text-xs text-muted-foreground">
                 {filteredOutCount === 1

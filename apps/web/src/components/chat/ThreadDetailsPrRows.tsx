@@ -11,6 +11,7 @@ import {
   pullRequestListLines,
   resolveThreadPullRequestChains,
   threadPullRequestKeyOf,
+  visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useMessages } from "gt-react";
 import type { ComponentProps, MouseEvent as ReactMouseEvent } from "react";
@@ -88,8 +89,13 @@ function ThreadDetailsPrRows({
   links,
   currentLink,
   onOpenLink,
-  ...row
-}: ComponentProps<typeof ThreadDetailsPrRow> & {
+  environmentId,
+  row,
+  composerTarget,
+}: {
+  environmentId: EnvironmentId;
+  row: ComponentProps<typeof ThreadDetailsPrRow> | null;
+  composerTarget?: ComposerThreadTarget | undefined;
   threadRef: ScopedThreadRef;
   projectId: ProjectId | null;
   links: ReadonlyArray<ThreadPullRequestLink>;
@@ -112,13 +118,19 @@ function ThreadDetailsPrRows({
               watching: false,
             },
           });
-  const currentRow = <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />;
-  const rest =
-    currentLink === null
-      ? []
-      : pullRequestListLines(resolveThreadPullRequestChains(links))
-          .map((line) => line.link)
-          .filter((link) => threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink));
+  const currentRow =
+    row === null ? null : (
+      <ThreadDetailsPrRow {...row} onStopWatching={stopWatching(currentLink)} />
+    );
+  const rest = pullRequestListLines(
+    resolveThreadPullRequestChains(visibleThreadPullRequests(links)),
+  )
+    .map((line) => line.link)
+    .filter(
+      (link) =>
+        currentLink === null ||
+        threadPullRequestKeyOf(link) !== threadPullRequestKeyOf(currentLink),
+    );
   if (rest.length === 0) return currentRow;
 
   // Open, the toggle stays where it was pressed, above the rows it revealed, so it folds them
@@ -136,13 +148,13 @@ function ThreadDetailsPrRows({
           {rest.map((link) => (
             <ThreadDetailsPrLinkRow
               key={threadPullRequestKeyOf(link)}
-              environmentId={row.environmentId}
+              environmentId={environmentId}
               projectId={projectId}
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
-              onActed={row.onActed}
+              onActed={row?.onActed}
               onStopWatching={stopWatching(link)}
-              composerTarget={row.composerTarget}
+              composerTarget={composerTarget}
             />
           ))}
         </div>
@@ -157,12 +169,14 @@ export function ThreadDetailsThreadPrRows({
   project,
   branchPr = null,
   branchSourceControlProvider,
+  branch,
   onActed,
   composerTarget,
 }: {
   threadRef: ScopedThreadRef;
   project: EnvironmentProject | null;
   branchPr?: VcsStatusResult["pr"];
+  branch?: string | null;
   branchSourceControlProvider?: VcsStatusResult["sourceControlProvider"];
   onActed?: () => void;
   composerTarget?: ComposerThreadTarget | undefined;
@@ -173,6 +187,7 @@ export function ThreadDetailsThreadPrRows({
     thread,
     branchPr,
     branchSourceControlProvider,
+    branch,
   );
   const openPrLink = useOpenPrLink(threadRef);
   const { currentLink, pr, number, url } = displayed;
@@ -189,7 +204,6 @@ export function ThreadDetailsThreadPrRows({
           projects.filter((candidate) => candidate.environmentId === threadRef.environmentId),
           parsed,
         ) ?? project);
-  if (number === undefined || url === undefined) return null;
   return (
     <ThreadDetailsPrRows
       threadRef={threadRef}
@@ -198,15 +212,23 @@ export function ThreadDetailsThreadPrRows({
       currentLink={currentLink}
       onOpenLink={openPrLink}
       environmentId={threadRef.environmentId}
-      pr={pr}
-      number={number}
-      reference={currentLink}
-      status={displayed.status}
-      project={rowProject}
-      label={`#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`}
-      onOpen={(event) => openPrLink(event, url)}
       composerTarget={composerTarget}
-      {...(onActed ? { onActed } : {})}
+      row={
+        number === undefined || url === undefined
+          ? null
+          : {
+              environmentId: threadRef.environmentId,
+              pr,
+              number,
+              reference: currentLink,
+              status: displayed.status,
+              project: rowProject,
+              label: `#${number}${pr?.title.trim() ? `: ${pr.title}` : ""}`,
+              onOpen: (event) => openPrLink(event, url),
+              composerTarget,
+              ...(onActed ? { onActed } : {}),
+            }
+      }
     />
   );
 }
