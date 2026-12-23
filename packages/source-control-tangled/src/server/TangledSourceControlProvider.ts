@@ -4,8 +4,8 @@ import {
   type SourceControlRepositoryCloneUrls,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as DateTime from "effect/DateTime";
-import * as Schema from "effect/Schema";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   firstSafeAuthLine,
@@ -20,6 +20,7 @@ import * as TangledClient from "../shared/definition.ts";
 import * as TangledPullRequestProvider from "./TangledPullRequestProvider.ts";
 import { isTangledRepositoryDid } from "./tangledPulls.ts";
 import {
+  activeTangledLogin,
   isTangledCliError,
   TangledAuthStatusSchema,
   TangledCli,
@@ -29,33 +30,36 @@ import {
 
 export const KIND = SourceControlProviderKind.make("tangled");
 
-/** `tg auth status --json` names the account and the DID when one is signed in. */
+/** `tangled auth status -T json` lists the signed-in accounts. */
 export function parseAuth(input: SourceControlAuthProbeInput) {
   const decoded = decodeJsonResult(TangledAuthStatusSchema)(input.stdout);
-  if (
-    decoded._tag === "Success" &&
-    decoded.success.authenticated &&
-    decoded.success.status !== "expired"
-  ) {
-    return providerAuth({
-      status: "authenticated",
-      account: decoded.success.handle ?? decoded.success.did,
-      host: "tangled.org",
-    });
-  }
   if (decoded._tag === "Success") {
+    const login = activeTangledLogin(decoded.success);
+    if (login !== undefined && login.valid && login.status !== "expired") {
+      return providerAuth({
+        status: "authenticated",
+        account: login.handle ?? login.did,
+        host: "tangled.org",
+      });
+    }
     return providerAuth({
       status: "unauthenticated",
       host: "tangled.org",
-      detail: "Run `tg auth login` to sign the Tangled CLI in.",
+      detail: "Run `tangled auth login <handle>` to sign the Tangled CLI in.",
+    });
+  }
+  const output = `${input.stderr}\n${input.stdout}`;
+  if (/not logged in|no accounts|tangled auth login/iu.test(output)) {
+    return providerAuth({
+      status: "unauthenticated",
+      host: "tangled.org",
+      detail: firstSafeAuthLine(output) ?? "Run `tangled auth login <handle>` to sign in.",
     });
   }
   return providerAuth({
     status: "unknown",
     host: "tangled.org",
-    detail:
-      firstSafeAuthLine(`${input.stderr}\n${input.stdout}`) ??
-      "`tg auth status` could not be read.",
+    detail: firstSafeAuthLine(output) ?? "`tangled auth status` could not be read.",
   });
 }
 
@@ -65,13 +69,13 @@ export const discovery = {
   label: "Tangled",
   executable: TANGLED_CLI,
   versionArgs: ["--version"],
-  authArgs: ["auth", "status", "--json"],
+  authArgs: ["auth", "status", "-T", "json"],
   parseAuth,
   installHint:
-    "Install the Tangled CLI (`tg`) from https://tangled.org/aly.codes/tg and run `tg auth login`.",
+    "Install the Tangled CLI (`tangled`) from https://tangled.org/tangled.org/core and run `tangled auth login <handle>`.",
 } satisfies SourceControlCliDiscoverySpec;
 
-/** Clone URLs, which `tg` never returns and every remote form is derivable from. */
+/** Clone URLs, which `tangled` never returns and every remote form is derivable from. */
 function cloneUrls(repository: string): SourceControlRepositoryCloneUrls {
   return {
     nameWithOwner: repository,
@@ -100,7 +104,7 @@ export function defaultBranchFromSymref(stdout: string): string | null {
   return match?.[1] ?? null;
 }
 
-// `tg pr checkout` takes record keys; this interface receives the page's numeric identifier.
+// Tangled pull requests cannot be looked up or checked out from a number here.
 function unsupported(operation: string, cwd: string) {
   return Effect.fail(
     new SourceControlProviderError({
@@ -108,33 +112,16 @@ function unsupported(operation: string, cwd: string) {
       operation,
       cwd,
       detail:
-        "Tangled pull requests cannot be looked up or checked out here by number: the tg CLI addresses them by record key.",
+        "Tangled pull requests cannot be looked up or checked out here by number. Open the pull request on tangled.org instead.",
     }),
   );
 }
 
 /**
- * The fields of `tg pr list --json` a duplicate check needs. Unlike the full list read, this one
- * requires no timestamps. `sourceBranch` is absent on some answers, so it is not required.
- */
-const TangledPullListSchema = Schema.Struct({
-  items: Schema.Array(
-    Schema.Struct({
-      rkey: Schema.String,
-      uri: Schema.optional(Schema.String),
-      title: Schema.String,
-      state: Schema.String,
-      sourceBranch: Schema.optional(Schema.String),
-      targetBranch: Schema.optional(Schema.String),
-    }),
-  ),
-});
-
-/**
- * Whether `tg repo create` honoured the owner asked for. `tg` has no way to create a repository
- * under another account, so a name like `someone-else/repo` is created under the signed-in one.
- * Compare handles and pairs of DIDs directly. A mixed DID/handle pair cannot establish a
- * mismatch without resolving the handle.
+ * Whether `tangled repo create` honoured the owner asked for. `tangled` has no way to create a
+ * repository under another account, so a name like `someone-else/repo` is created under the
+ * signed-in one. Compare handles and pairs of DIDs directly. A mixed DID/handle pair cannot
+ * establish a mismatch without resolving the handle.
  */
 export function createsUnderOwner(input: {
   readonly requested: string;
@@ -164,6 +151,7 @@ function repositoryAddress(repository: string): string | null {
 
 export const make = Effect.gen(function* () {
   const cli = yield* TangledCli;
+  const fileSystem = yield* FileSystem.FileSystem;
   const { git } = yield* SourceControlHost.SourceControlHost;
   const pullRequests = yield* TangledPullRequestProvider.make;
 
@@ -218,14 +206,13 @@ export const make = Effect.gen(function* () {
           repository: input.repository,
           context: input.context,
         });
-        // `tg repo view` takes `handle/repo` and refuses a DID, so a typed handle is confirmed
-        // before its URLs are handed back and a DID — which git already holds as a working
-        // remote — is taken as it stands.
+        // A typed handle is confirmed before its URLs are handed back; a DID is what git
+        // already holds as a working remote and is taken as it stands.
         if (!isTangledRepositoryDid(repository)) {
           yield* cli
             .runJson({
               cwd: input.cwd,
-              args: ["repo", "view", repository],
+              args: ["repo", "view", "-R", repository],
               schema: TangledRepositorySchema,
             })
             .pipe(Effect.mapError((cause) => fail("getRepositoryCloneUrls", input.cwd, cause)));
@@ -244,43 +231,35 @@ export const make = Effect.gen(function* () {
           "Name a Tangled repository as handle/repo.",
         );
       }
-      const account = yield* cli
+      const logins = yield* cli
         .runJson({
           cwd: input.cwd,
           args: ["auth", "status"],
           schema: TangledAuthStatusSchema,
         })
         .pipe(Effect.mapError((cause) => fail("createRepository", input.cwd, cause)));
+      const account = activeTangledLogin(logins);
       if (
-        !account.authenticated ||
+        account === undefined ||
+        !account.valid ||
         account.status === "expired" ||
-        account.status === "unknown" ||
         (owner !== account.handle && owner !== account.did)
       ) {
         return yield* notNamed(
           "createRepository",
           input.cwd,
-          `Cannot confirm Tangled is signed in as ${owner} (reported account: ${account.handle ?? account.did ?? "unknown"}). Run \`tg auth login ${owner}\` and retry.`,
+          `Cannot confirm Tangled is signed in as ${owner} (reported account: ${account?.handle ?? account?.did ?? "unknown"}). Run \`tangled auth login ${owner}\` and retry.`,
         );
       }
-      // Tangled has no private repositories, so `visibility` is not something `tg` can be asked
-      // for; a knot may still refuse the name, which surfaces as this operation's error.
-      const created = yield* cli
+      // Tangled has no private repositories, so `visibility` is not something `tangled` can be
+      // asked for; a knot may still refuse the name, which surfaces as this operation's error.
+      yield* cli
         .runJson({
           cwd: input.cwd,
           args: ["repo", "create", name],
           schema: TangledRepositorySchema,
         })
         .pipe(Effect.mapError((cause) => fail("createRepository", input.cwd, cause)));
-      // `tg` always creates under the signed-in account. Say so rather than hand back URLs for
-      // a repository that was never made where the caller asked.
-      if (!createsUnderOwner({ requested: owner, created: created.author })) {
-        return yield* notNamed(
-          "createRepository",
-          input.cwd,
-          `tg created ${name} under ${created.author ?? "your account"}, not ${owner}. Create it on tangled.org to own it as ${owner}.`,
-        );
-      }
       return cloneUrls(input.repository);
     }),
 
@@ -294,7 +273,8 @@ export const make = Effect.gen(function* () {
           "This project has no Tangled remote.",
         );
       }
-      // `tg repo view` reports no default branch, so git's own symref is the source.
+      // `tangled repo view` reports a default branch, but git's own symref is the source of truth
+      // for the checkout's remote.
       const listing = yield* git
         .execute({
           operation: "TangledSourceControlProvider.getDefaultBranch",
@@ -359,9 +339,8 @@ export const make = Effect.gen(function* () {
           context: input.context,
         });
 
-        // A fork names its source; without it `tg` takes the target as the source.
-        const sourceRepository = source?.repository;
         // An `owner:branch` selector names a fork's owner but not its repository.
+        const sourceRepository = source?.repository;
         const sourceOwner = sourceRepository === undefined ? source?.owner : undefined;
         if (
           sourceOwner !== undefined &&
@@ -370,59 +349,47 @@ export const make = Effect.gen(function* () {
           return yield* notNamed(
             "createChangeRequest",
             input.cwd,
-            `${headBranch} is on ${sourceOwner}'s fork, which tg must be given as handle/repo. Create this pull request with \`tg pr create --source-repo handle/repo\`.`,
+            `${headBranch} is on ${sourceOwner}'s fork. Push the branch to ${address} or open the pull request on tangled.org.`,
           );
         }
-        const forkSource =
-          sourceRepository !== undefined && sourceRepository !== address
-            ? sourceRepository
-            : undefined;
-        if (forkSource !== undefined && isTangledRepositoryDid(forkSource)) {
+        if (sourceRepository !== undefined && sourceRepository !== address) {
           return yield* notNamed(
             "createChangeRequest",
             input.cwd,
-            `The tg CLI names a fork's source repository as handle/repo, not by DID (${forkSource}). Create this pull request with \`tg pr create --source-repo handle/repo\`.`,
+            `The tangled CLI cannot name a fork's source repository (${sourceRepository}); it creates a pull request from ${address}.`,
           );
         }
 
-        const open = yield* cli
-          .runJson({
-            cwd: input.cwd,
-            args: ["pr", "list", address, "--state", "open"],
-            schema: TangledPullListSchema,
-          })
-          .pipe(Effect.mapError((cause) => fail("createChangeRequest", input.cwd, cause)));
-        // `tg pr list` answers by record key and branch, which is all a duplicate check needs.
-        // A pull request whose source branch is absent cannot be matched and is left alone.
-        const duplicate = open.items.find(
-          (pull) => pull.sourceBranch === headBranch && pull.targetBranch === input.baseRefName,
+        const body = yield* fileSystem.readFileString(input.bodyFile).pipe(
+          Effect.mapError(
+            (cause) =>
+              new SourceControlProviderError({
+                provider: KIND,
+                operation: "createChangeRequest",
+                cwd: input.cwd,
+                detail: `Could not read pull request body file ${input.bodyFile}.`,
+                cause,
+              }),
+          ),
         );
-        if (duplicate) {
-          return yield* notNamed(
-            "createChangeRequest",
-            input.cwd,
-            `${headBranch} already has an open pull request into ${input.baseRefName} (${duplicate.rkey}). Open it with \`tg pr view ${duplicate.rkey}\`.`,
-          );
-        }
 
-        // The body is passed as a file, so it never appears in argv.
+        // The body is passed on stdin, so it never appears in argv or on disk.
         const args = [
-          "pr",
+          "pull",
           "create",
           "--title",
           input.title,
-          "--body-file",
-          input.bodyFile,
-          "--base",
-          input.baseRefName,
-          "--head",
+          "--body",
+          "-",
+          "--from",
           headBranch,
+          "--to",
+          input.baseRefName,
         ];
-        // `-repo` takes `handle/repo`; a repository DID is only ever resolved from the checkout.
-        if (!isTangledRepositoryDid(address)) args.push("--repo", address);
-        if (forkSource !== undefined) args.push("--source-repo", forkSource);
+        // `-R` takes `handle/repo`; a repository DID is only ever resolved from the checkout.
+        if (!isTangledRepositoryDid(address)) args.push("-R", address);
         yield* cli
-          .run({ cwd: input.cwd, args })
+          .run({ cwd: input.cwd, args, stdin: body })
           .pipe(Effect.mapError((cause) => fail("createChangeRequest", input.cwd, cause)));
       },
     ),

@@ -16,7 +16,6 @@
       t3code-unwrapped = t3code.unwrapped;
       t3code-resource-monitor = t3code.resourceMonitor;
       t3code-pnpm-deps = t3code.pnpmDeps;
-      tg = t3code.tg;
     };
 
     apps.${system}.default = {

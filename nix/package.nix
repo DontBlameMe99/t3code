@@ -29,7 +29,6 @@
   opencode,
   enableCloudflared ? false,
   cloudflared,
-  enableTangled ? true,
   desktop-file-utils,
   xdg-utils,
   enableResourceMonitor ? true,
@@ -39,7 +38,6 @@
 }:
 
 let
-  tg = callPackage ./tg.nix {};
   t3code-unwrapped = callPackage ./unwrapped.nix {inherit src;};
   t3code-resource-monitor = callPackage ./resource-monitor.nix {inherit t3code-unwrapped;};
 
@@ -59,8 +57,7 @@ let
     ++ lib.optionals enableGitLab [glab]
     ++ lib.optionals enableJujutsu [jujutsu]
     ++ lib.optionals enableOpencode [opencode]
-    ++ lib.optionals enableCloudflared [cloudflared]
-    ++ lib.optionals enableTangled [tg];
+    ++ lib.optionals enableCloudflared [cloudflared];
 
   wrapperArgs =
     lib.optionals (runtimePackages != []) [
@@ -116,7 +113,6 @@ in
       // {
         unwrapped = t3code-unwrapped;
         resourceMonitor = t3code-resource-monitor;
-        inherit tg;
       };
 
     meta = {

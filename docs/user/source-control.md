@@ -16,7 +16,7 @@ Install Git and authenticate on the machine running your T3 Code server (for rem
 | **GitCafe**         | Save a token in Settings, set `CAFE_TOKEN` (+ `CAFE_HOST`), or install `@gitcafe/cli` and run `cafe auth login --host https://git.cafe/api`. Line comments are not yet supported; stack merges/updates are native.                                                                                                                                                                                                        |
 | **Cursor Origin**   | Install [Origin CLI](https://cursor.com/docs/origin/cli) and run `origin auth login` (`origin auth setup-git` if push prompts for credentials). Uses private HTTPS repos; GitHub-mirrored PRs stay on GitHub.                                                                                                                                                                                                             |
 | **TanStack Source** | Save a token in Settings, set `SRC_TOKEN`, or run `src auth login --web`. Supports live CI logs, private PRs on public repos, and issues.                                                                                                                                                                                                                                                                                 |
-| **Tangled**         | Install [Tangled CLI (`tg`)](https://tangled.org/aly.codes/tg) v0.8.0 or later and run `tg auth login`. Add an SSH key under **Settings → Keys** on tangled.org for clone and push. Tangled has no private repositories, so published projects are public.                                                                                                                                                                |
+| **Tangled**         | Install the [Tangled CLI (`tangled`)](https://tangled.org/tangled.org/core) and run `tangled auth login <handle>`. Add an SSH key under **Settings → Keys** on tangled.org for clone and push. Tangled has no private repositories, so published projects are public.                                                                                                                                                     |
 
 ### Several GitHub accounts
 
@@ -93,30 +93,28 @@ Without a supported hosting integration, the link is saved but its status cannot
 
 ### Tangled
 
-Install v0.8.0 or later of the [Tangled CLI (`tg`)](https://tangled.org/aly.codes/tg) and sign in:
+Install the [Tangled CLI (`tangled`)](https://tangled.org/tangled.org/core) and sign in:
 
 ```bash
-tg auth login
+tangled auth login <handle>
 ```
 
-After upgrading from an older release, sign in again if `tg` reports that OAuth permissions changed.
-
 Git push and clone use SSH, so add a key under **Settings → Keys** on tangled.org first.
-**Settings → Source Control → Tangled** holds the two values `tg` needs: the **knot** that hosts
+**Settings → Source Control → Tangled** holds the two values `tangled` needs: the **knot** that hosts
 new repositories (`knot1.tangled.sh` by default) and the **appview** that resolves handles and
 repositories (`https://api.tangled.org` by default). If you previously saved
-`https://api.next.tangled.org`, update the Appview field. Leave a field blank to let `tg` use its
-own configuration in `~/.config/tg/config.toml`.
+`https://api.next.tangled.org`, update the Appview field. Leave a field blank to let `tangled` use
+its own configuration in `~/.config/tangled/config.toml`.
 
 Tangled has no private repositories, so a project published to it is public.
 
-T3 Code creates Tangled pull requests, and checks first that the branch does not already have an
-open one, so it will not make a second. The branch panel shows the pull request for the current
-branch. You can also browse and link pull requests from the **Pull requests** panel.
-Descriptions and authors are available; `tg` does not return comments, reviews, or commit activity.
+T3 Code creates Tangled pull requests, and the CLI checks first that the branch does not already
+have an open one, so it will not make a second. The branch panel shows the pull request for the
+current branch. You can also browse and link pull requests from the **Pull requests** panel.
+Descriptions and authors are available; the CLI does not return reviews or commit activity.
 
 Checking out a pull request by reference is not available. Use
-**Open on Tangled**, or run `tg pr` yourself.
+**Open on Tangled**, or run `tangled pull view` yourself.
 
 ## GitHub stacks
 

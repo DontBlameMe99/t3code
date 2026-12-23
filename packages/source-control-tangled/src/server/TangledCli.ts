@@ -11,8 +11,8 @@ import * as SourceControlHost from "@t3tools/source-control-core/server/SourceCo
 
 import * as TangledClient from "../shared/definition.ts";
 
-/** `tg` is one binary on PATH; nothing here installs or updates it. */
-export const TANGLED_CLI = "tg";
+/** `tangled` is one binary on PATH; nothing here installs or updates it. */
+export const TANGLED_CLI = "tangled";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
@@ -25,29 +25,42 @@ export class TangledCliError extends Schema.TaggedError<TangledCliError>()("Tang
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
-/** `tg auth status --json` names the signed-in account, and nothing else when logged out. */
-export const TangledAuthStatusSchema = Schema.Struct({
-  authenticated: Schema.Boolean,
-  status: Schema.optional(Schema.String),
-  did: Schema.optional(Schema.String),
-  handle: Schema.optional(Schema.String),
+/** One entry of `tangled auth status -T json`. */
+export const TangledLoginSchema = Schema.Struct({
+  current: Schema.Boolean,
+  handle: Schema.String,
+  did: Schema.String,
+  method: Schema.optional(Schema.String),
+  via: Schema.optional(Schema.String),
+  valid: Schema.Boolean,
+  status: Schema.String,
 });
+export type TangledLogin = typeof TangledLoginSchema.Type;
 
-/** `tg repo view --json` describes a repository the way `tg repo list --json` describes each. */
+/** `tangled auth status -T json` lists each signed-in account. */
+export const TangledAuthStatusSchema = Schema.Array(TangledLoginSchema);
+
+/** The account the CLI acts as when none is named explicitly. */
+export function activeTangledLogin(logins: ReadonlyArray<TangledLogin>): TangledLogin | undefined {
+  return logins.find((login) => login.current) ?? logins[0];
+}
+
+/** `tangled repo view -T json` describes a repository; `repo create` answers with the same name. */
 export const TangledRepositorySchema = Schema.Struct({
   name: Schema.String,
-  uri: Schema.optional(Schema.String),
-  author: Schema.optional(Schema.String),
-  knot: Schema.optional(Schema.String),
-  repoDid: Schema.optional(Schema.String),
-  description: Schema.optional(Schema.String),
-  createdAt: Schema.optional(Schema.String),
+  did: Schema.optional(Schema.String),
+  owner: Schema.optional(Schema.NullOr(Schema.String)),
+  ownerHandle: Schema.optional(Schema.NullOr(Schema.String)),
+  knot: Schema.optional(Schema.NullOr(Schema.String)),
+  description: Schema.optional(Schema.NullOr(Schema.String)),
+  defaultBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  url: Schema.optional(Schema.NullOr(Schema.String)),
+  uri: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 /**
- * `tg` reports a failure as `Error: <message>` on stderr and exits non-zero. A leading
- * `warning:` line is advisory — `tg repo view` prints one when a repository has no pipelines — so
- * it is not what a caller is told went wrong.
+ * `tangled` reports a failure as `Error: <message>` on stderr and exits non-zero. Other
+ * diagnostics, such as hints, follow it on later lines and are not what went wrong.
  */
 function tangledErrorMessage(result: {
   readonly stderr: string;
@@ -74,7 +87,7 @@ function fromVcsError(cwd: string, cause: VcsError): TangledCliError {
     return new TangledCliError({
       cwd,
       reason: "missing-cli",
-      detail: "Tangled CLI (`tg`) is required but was not found on the server PATH.",
+      detail: "Tangled CLI (`tangled`) is required but was not found on the server PATH.",
       cause,
     });
   }
@@ -82,7 +95,7 @@ function fromVcsError(cwd: string, cause: VcsError): TangledCliError {
     return new TangledCliError({
       cwd,
       reason: "authentication",
-      detail: "Tangled CLI is not signed in. Run `tg auth login` and retry.",
+      detail: "Tangled CLI is not signed in. Run `tangled auth login <handle>` and retry.",
       cause,
     });
   }
@@ -92,34 +105,39 @@ function fromVcsError(cwd: string, cause: VcsError): TangledCliError {
 export class TangledCli extends Context.Service<
   TangledCli,
   {
-    /** Runs `tg <args> --json` and decodes stdout with `schema`. */
+    /** Runs `tangled <args> -T <template>` and decodes stdout with `schema`. */
     readonly runJson: <S extends Schema.Codec<unknown, unknown, never, never>>(input: {
       readonly cwd: string;
       readonly args: ReadonlyArray<string>;
       readonly schema: S;
+      readonly template?: string;
     }) => Effect.Effect<S["Type"], TangledCliError>;
     /**
-     * Runs `tg <args>` and reports only whether it succeeded, for a command whose output this
-     * build does not read — creating a pull request, which answers in a shape nothing here needs.
+     * Runs `tangled <args>` and reports only whether it succeeded, for a command whose output
+     * this build does not read, such as creating a pull request.
      */
     readonly run: (input: {
       readonly cwd: string;
       readonly args: ReadonlyArray<string>;
+      readonly stdin?: string;
     }) => Effect.Effect<void, TangledCliError>;
   }
 >()("@t3tools/source-control-tangled/server/TangledCli") {}
 
 /**
- * The environment `tg` reads for the appview and the knot. Both go through the environment
- * rather than a flag: `tg` has a global `--appview`, but no global `--knot` — that flag exists
- * only on `repo create` — so an environment is what reaches every subcommand alike. A blank field
- * leaves the variable unset, which is what lets `tg` fall back to its own config.toml.
+ * The configuration `tangled` reads for the appview and the knot. The appview has a dedicated
+ * environment variable; the knot is a global `--config` option. A blank field leaves it unset,
+ * which lets `tangled` use its own config.toml.
  */
-function environmentEnv(knot: string, appview: string): Readonly<Record<string, string>> {
+function environmentConfig(
+  knot: string,
+  appview: string,
+): { readonly env: Record<string, string>; readonly args: ReadonlyArray<string> } {
   const env: Record<string, string> = {};
-  if (appview.trim().length > 0) env.TG_APPVIEW = appview.trim();
-  if (knot.trim().length > 0) env.TG_KNOT = knot.trim();
-  return env;
+  const args: Array<string> = [];
+  if (appview.trim().length > 0) env.TANGLED_APPVIEW = appview.trim();
+  if (knot.trim().length > 0) args.push("--config", `repo.default-knot=${knot.trim()}`);
+  return { args, env };
 }
 
 const make = Effect.gen(function* () {
@@ -130,31 +148,33 @@ const make = Effect.gen(function* () {
    * command without restarting the server. A settings read that fails falls back to the defaults
    * the schema already carries.
    */
-  const environmentEnv_ = Effect.fn("TangledCli.environmentEnv")(function* () {
+  const environmentConfig_ = Effect.fn("TangledCli.environmentConfig")(function* () {
     const saved = yield* hostSettings.get.pipe(
       Effect.map((value) => value.sourceControlHosts[TangledClient.definition.kind]),
       Effect.orElseSucceed(() => undefined),
     );
     const { knot, appview } = readSourceControlHostSettings(TangledClient.settings, saved);
-    return environmentEnv(knot, appview);
+    return environmentConfig(knot, appview);
   });
 
   /**
-   * Runs `tg` with the environment's appview and knot, and fails on a non-zero exit. The exit is
-   * read here rather than by the host, because `tg` puts the reason it failed on stderr, where the
-   * host's own failure detail does not carry it.
+   * Runs `tangled` with the configured appview and knot, and fails on a non-zero exit. The exit
+   * is read here rather than by the host, because `tangled` puts the reason it failed on stderr,
+   * where the host's own failure detail does not carry it.
    */
   const invoke = Effect.fn("TangledCli.invoke")(function* (input: {
     readonly cwd: string;
     readonly args: ReadonlyArray<string>;
+    readonly stdin?: string;
   }) {
-    const env = yield* environmentEnv_();
+    const { args: configArgs, env } = yield* environmentConfig_();
     const result = yield* process
       .run({
         operation: "TangledCli.execute",
         command: TANGLED_CLI,
-        args: input.args,
+        args: [...configArgs, ...input.args],
         cwd: input.cwd,
+        ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
         env,
         timeoutMs: DEFAULT_TIMEOUT_MS,
         maxOutputBytes: 2_000_000,
@@ -162,22 +182,28 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError((cause: VcsError) => fromVcsError(input.cwd, cause)));
     if (result.exitCode !== 0) {
-      const detail = tangledErrorMessage(result) ?? `tg ${input.args[0] ?? ""} failed.`;
+      const detail = tangledErrorMessage(result) ?? `tangled ${input.args[0] ?? ""} failed.`;
       const authentication =
-        /invalid_grant|not authenticated|not logged in|session expired|OAuth permissions changed/iu.test(
+        /invalid_grant|not authenticated|not logged in|session expired|OAuth permissions changed|signed out|revoked|deactivated|expired/iu.test(
           detail,
         );
       return yield* new TangledCliError({
         cwd: input.cwd,
         reason: authentication ? "authentication" : "failed",
-        detail: authentication ? `${detail} Run \`tg auth login\` and retry.` : detail,
+        detail:
+          authentication && !/auth login/iu.test(detail)
+            ? `${detail} Run \`tangled auth login <handle>\` and retry.`
+            : detail,
       });
     }
     return result.stdout;
   });
 
   const runJson: TangledCli["Service"]["runJson"] = (input) =>
-    invoke({ cwd: input.cwd, args: [...input.args, "--json"] }).pipe(
+    invoke({
+      cwd: input.cwd,
+      args: [...input.args, "-T", input.template ?? "json"],
+    }).pipe(
       Effect.flatMap((stdout) => {
         const decoded = decodeJsonResult(input.schema)(stdout);
         if (Result.isSuccess(decoded)) return Effect.succeed(decoded.success);
@@ -185,14 +211,18 @@ const make = Effect.gen(function* () {
           new TangledCliError({
             cwd: input.cwd,
             reason: "invalid-response",
-            detail: `tg ${input.args[0] ?? ""} returned output this build does not read.`,
+            detail: `tangled ${input.args[0] ?? ""} returned output this build does not read.`,
           }),
         );
       }),
     );
 
   const run: TangledCli["Service"]["run"] = (input) =>
-    invoke({ cwd: input.cwd, args: input.args }).pipe(Effect.asVoid);
+    invoke({
+      cwd: input.cwd,
+      args: input.args,
+      ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
+    }).pipe(Effect.asVoid);
 
   return TangledCli.of({ runJson, run });
 });

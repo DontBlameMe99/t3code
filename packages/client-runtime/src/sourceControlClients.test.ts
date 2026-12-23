@@ -301,7 +301,7 @@ describe("appSignInTargetForRemote", () => {
 
   it("offers Tangled no change request actions, because no server provider backs them", () => {
     expect(sourceControlClients.get("tangled").changeRequestActions.size).toBe(0);
-    // `tg pr checkout` takes a record key, not the number a pull request URL shows.
+    // The CLI does not offer a checkout command for a pull request number.
     expect(
       sourceControlClients.get("tangled").checkoutCommand({ number: 7, headBranch: "f" }),
     ).toBeNull();

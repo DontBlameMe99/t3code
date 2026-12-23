@@ -19,7 +19,7 @@ import {
 const KIND = SourceControlProviderKind.make("tangled");
 
 /**
- * The appview and knot `tg` reads when it has nothing else configured. Both are overridable in
+ * The appview and knot `tangled` reads when it has nothing else configured. Both are overridable in
  * Source Control settings, which is how a self-hosted appview or a different knot is reached.
  */
 const DEFAULT_APPVIEW = "https://api.tangled.org";
@@ -90,15 +90,15 @@ export const definition = defineSourceControl({
   publicHost: null,
   publishDescription: "tangled.org",
   publishHost: () => "tangled.org",
-  // `tg repo create` publishes under the signed-in account unless `--knot` names another owner.
+  // `tangled repo create` publishes under the signed-in account unless a different knot is named.
   newRepositoryOwner: (account) => (account ? { owner: account } : null),
   defaultCloneTransport: "ssh",
   changeRequestUrl: ({ host, repository, number }) =>
     `https://${host}/${repository}/pulls/${number}`,
   // Pull requests can be read and created, but this adapter exposes no mutation actions.
   changeRequestActions: new Set(),
-  // `tg pr checkout` takes an AT Protocol record key, not the number a pull request URL shows,
-  // so no checkout command can be built from what a client knows.
+  // The CLI does not check pull requests out, and a pull request URL shows a number this build
+  // cannot turn into a checkout command, so no checkout command can be built here.
   checkoutCommand: () => null,
   authorProfileUrl: (login) => `https://tangled.org/${login}`,
   changeRequestUrlFromReferenceAutolink: () => null,
@@ -124,7 +124,7 @@ export const definition = defineSourceControl({
   settings,
 });
 
-/** The SSH remote `tg` writes, which the tangled.org proxy resolves to the owning knot. */
+/** The SSH remote `tangled` writes, which the tangled.org proxy resolves to the owning knot. */
 export function repositorySshUrl(repository: string): string {
   return `git@tangled.org:${repository}`;
 }

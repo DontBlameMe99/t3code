@@ -13,7 +13,7 @@ const pull = (rkey: string, title: string): TangledPull => ({
 describe("numberPulls", () => {
   it("places pull requests in the order tangled.org numbered them", () => {
     // Record keys are time-sortable, so this order is the host's creation order whatever
-    // order `tg pr list` answered in.
+    // order `tangled pull list` answered in.
     const numbered = numberPulls([
       pull("3mm4efxfkov22", "third"),
       pull("3lydhsmxfli22", "first"),
@@ -63,7 +63,7 @@ describe("offsetFromRows", () => {
   });
 
   it("takes a single row when it anchors the newest pull request", () => {
-    // A repository whose page shows one row: nothing `tg` omits can sit after the newest, so
+    // A repository whose page shows one row: nothing the CLI omits can sit after the newest, so
     // that row's offset cannot be shifted. This is what small repositories look like.
     assert.strictEqual(offsetFromRows([{ number: 17, title: "title 6" }], pulls), 11);
     // The page collapses runs of whitespace in titles; the record keeps them.
