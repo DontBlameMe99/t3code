@@ -1,0 +1,224 @@
+name: Maintain fork
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      force_android:
+        description: Rebuild and replace the Android release asset
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: maintain-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+
+      - name: Install pnpm
+        run: npm install --global pnpm@12.26.0
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - id: sync
+        name: Merge the newest upstream nightly
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          tag="$(git ls-remote --tags --refs https://github.com/pingdotgg/t3code.git 'v*-nightly.*' | awk -F/ '{print $NF}' | sort -V | tail -n1)"
+          echo "Newest upstream nightly: $tag"
+          git fetch --no-tags https://github.com/pingdotgg/t3code.git "refs/tags/${tag}:refs/tags/${tag}"
+          if git merge-base --is-ancestor "$tag" HEAD; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git merge --no-commit --no-ff "$tag"; then
+            conflicts="$(git diff --name-only --diff-filter=U)"
+            echo "$conflicts"
+            if [ "$conflicts" != "pnpm-lock.yaml" ]; then
+              git merge --abort
+              echo "::error::Upstream ${tag} conflicts outside pnpm-lock.yaml"
+              exit 1
+            fi
+            git show "${tag}:pnpm-lock.yaml" > pnpm-lock.yaml
+            pnpm install --lockfile-only
+            git add pnpm-lock.yaml
+          fi
+
+          for patch in nix/patches/*.patch; do
+            if ! git apply --check "$patch"; then
+              git merge --abort
+              exit 1
+            fi
+          done
+
+          printf '%s\n' "${tag#v}" > nix/version
+          ./nix/update-hashes.sh
+          pnpm install --frozen-lockfile
+          pnpm --filter @t3tools/source-control-tangled test
+          pnpm check
+
+          git add -A
+          git commit -m "chore(sync): merge upstream ${tag} [skip ci]"
+          git push origin HEAD:main
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: sync
+    if: always() && (needs.sync.result == 'success' || needs.sync.result == 'skipped') && (github.event_name != 'schedule' || needs.sync.outputs.changed == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - uses: cachix/install-nix-action@v32
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            extra-substituters = https://ranki.cachix.org
+            extra-trusted-public-keys = ranki.cachix.org-1:HdY7BA6Tc2OMjMlsT/G37gVMOcPPCdRNs5FDX+SRP5k=
+
+      - name: Build Linux package
+        run: nix build .#t3code --print-build-logs -o result
+
+      - name: Push latest Linux build to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "::error::CACHIX_AUTH_TOKEN is not set"
+            exit 1
+          fi
+          nix shell nixpkgs#cachix --command bash -c '
+            set -euo pipefail
+            cachix authtoken "$CACHIX_AUTH_TOKEN"
+            cachix push ranki ./result
+            cachix pin ranki t3code-main ./result --keep-revisions 1
+          '
+
+      - name: Clear unpinned cache paths
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $CACHIX_AUTH_TOKEN" \
+            https://app.cachix.org/api/v1/cache/ranki/clear
+
+  android:
+    needs: sync
+    if: always() && (needs.sync.result == 'success' || needs.sync.result == 'skipped') && (github.event_name != 'schedule' || needs.sync.outputs.changed == 'true' || inputs.force_android == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@main
+        with:
+          android: false
+          tool-cache: false
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - id: version
+        name: Check release state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < nix/version)"
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+          tag="v$version"
+          asset="t3code-nitro-android-$version.apk"
+          if [ "${{ inputs.force_android }}" != "true" ] && gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null | grep -Fxq "$asset"; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.version.outputs.exists != 'true'
+        uses: oven-sh/setup-bun@v2
+
+      - if: steps.version.outputs.exists != 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - if: steps.version.outputs.exists != 'true'
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile-nitro...
+          save-pnpm-store: false
+
+      - if: steps.version.outputs.exists != 'true'
+        name: Prepare native Android project
+        run: vp run --filter @t3tools/mobile-nitro prepare:native
+
+      - if: steps.version.outputs.exists != 'true'
+        name: Install Android NDK
+        run: |
+          ndk=29.0.14206865
+          if [ ! -d "$ANDROID_HOME/ndk/$ndk" ]; then
+            sdkmanager="$(command -v sdkmanager || echo "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager")"
+            yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+            "$sdkmanager" "ndk;$ndk" >/dev/null
+          fi
+
+      - if: steps.version.outputs.exists != 'true'
+        name: Build release APK
+        working-directory: apps/mobile-nitro/android
+        run: ./gradlew :app:assembleRelease --no-daemon -PnitroVersionCode="${{ github.run_number }}" -PnitroVersionName="${{ steps.version.outputs.value }}" -PnitroUIAbis=arm64-v8a
+
+      - if: steps.version.outputs.exists != 'true'
+        name: Publish APK release for Obtainium
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          asset="t3code-nitro-android-$VERSION.apk"
+          cp apps/mobile-nitro/android/app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$asset"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP/$asset" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" "$RUNNER_TEMP/$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "T3 Code $VERSION" \
+              --notes "Unofficial T3 Code fork with Tangled support. Android Nitro APK for Obtainium." \
+              --latest
+          fi
