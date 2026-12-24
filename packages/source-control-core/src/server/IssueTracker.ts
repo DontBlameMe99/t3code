@@ -117,6 +117,13 @@ export interface IssueTrackerApi {
     readonly host: string;
   }) => Effect.Effect<string, IssueTrackerError>;
 
+  /**
+   * The scope this tracker binds a scope spelled another way in an issue URL to, such as a
+   * repository DID instead of its owner and name. Null when it names no other scope.
+   */
+  readonly resolveIssueScope?: (
+    input: IssueScopeTarget,
+  ) => Effect.Effect<string | null, IssueTrackerError>;
   readonly listIssues: (
     input: IssueScopeTarget &
       IssueInvolvementFilter & {

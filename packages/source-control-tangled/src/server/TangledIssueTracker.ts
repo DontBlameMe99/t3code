@@ -1,6 +1,6 @@
 /**
- * Tangled's issue tracker over the official `tangled` CLI. Issues share Tangled's ticket record
- * with pull requests; this adapter exposes the issue subset as a tracker.
+ * Tangled's issue tracker over the `tg` CLI. Issues share Tangled's ticket record with pull
+ * requests; this adapter exposes the issue subset as a tracker.
  *
  * @module source-control-tangled/server/TangledIssueTracker
  */
@@ -24,14 +24,16 @@ import {
 import {
   activeTangledLogin,
   TangledAuthStatusSchema,
+  TangledRepositorySchema,
   TangledCli,
   type TangledCliError,
 } from "./TangledCli.ts";
 import {
-  bodyFromTicket,
-  pullFromTicket,
-  TangledPullListSchema,
-  TangledPullViewSchema,
+  bodyFromView,
+  TangledItemListSchema,
+  TangledViewSchema,
+  type TangledItem,
+  type TangledView,
 } from "./tangledPulls.ts";
 
 const KIND = IssueTrackerKind.make("tangled");
@@ -64,66 +66,57 @@ const STATES = [
 
 const CreatedIssueSchema = Schema.Struct({
   uri: Schema.String,
-  url: Schema.optional(Schema.NullOr(Schema.String)),
+  rkey: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 const issueUrl = (scope: string, key: string) => `https://tangled.org/${scope}/issues/${key}`;
 const issueDisplayKey = (key: string) => `#${key}`;
 
-function summaryOf(
-  scope: string,
-  ticket: Parameters<typeof pullFromTicket>[0],
-): TrackerIssueSummary {
-  const issue = pullFromTicket(ticket);
-  const closed = issue.state === "closed" || issue.state === "merged";
+type IssueSummarySource = Pick<
+  TangledItem,
+  "rkey" | "title" | "state" | "author" | "createdAt" | "labels" | "assignees"
+> &
+  Partial<Pick<TangledItem, "updatedAt" | "commentCount">>;
+
+function summaryOf(scope: string, item: IssueSummarySource): TrackerIssueSummary {
+  const closed = item.state !== "open";
   return {
-    key: issue.rkey,
-    displayKey: issueDisplayKey(issue.rkey),
-    title: issue.title,
-    url: issueUrl(scope, issue.rkey),
-    author:
-      issue.author === undefined
-        ? null
-        : { login: issue.author.handle, name: null, avatarUrl: null },
+    key: item.rkey,
+    displayKey: issueDisplayKey(item.rkey),
+    title: item.title,
+    url: issueUrl(scope, item.rkey),
+    author: {
+      login: item.author.handle ?? item.author.did,
+      name: null,
+      avatarUrl: null,
+    },
     state: closed ? { category: "closed", name: "closed" } : { category: "open", name: "open" },
-    createdAt: issue.createdAt,
-    updatedAt: issue.updatedAt ?? issue.createdAt,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt ?? item.createdAt,
     closedAt: null,
-    assignees: (issue.assignees ?? []).map((did) => ({
-      login: did,
+    assignees: (item.assignees ?? []).map((assignee) => ({
+      login: assignee.handle ?? assignee.did,
       name: null,
       avatarUrl: null,
     })),
-    labels: (issue.labels ?? []).map((label) => ({ name: label.key, color: null })),
-    commentCount: 0,
+    labels: (item.labels ?? []).map((label) => ({ name: label.name, color: label.color ?? null })),
+    commentCount: item.commentCount ?? 0,
   };
 }
 
-function commentsOf(
-  view: {
-    readonly comments?:
-      | ReadonlyArray<{
-          readonly uri: string;
-          readonly body?: { readonly text: string } | null | undefined;
-          readonly createdAt: string;
-          readonly editor?: string | null | undefined;
-        }>
-      | undefined;
-  },
-  scope: string,
-  key: string,
-): ReadonlyArray<IssueComment> {
+function commentsOf(view: TangledView, scope: string, key: string): ReadonlyArray<IssueComment> {
   const ordered = [...(view.comments ?? [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return ordered.map((comment) => {
-    const rkey = comment.uri.split("/").at(-1) ?? comment.uri;
-    return {
-      id: comment.uri,
-      author: { login: comment.editor ?? "unknown", name: null, avatarUrl: null },
-      body: comment.body?.text ?? "",
-      createdAt: comment.createdAt,
-      url: `${issueUrl(scope, key)}#comment-${rkey}`,
-    };
-  });
+  return ordered.map((comment) => ({
+    id: comment.uri,
+    author: {
+      login: comment.author.handle ?? comment.author.did,
+      name: null,
+      avatarUrl: null,
+    },
+    body: comment.body,
+    createdAt: comment.createdAt,
+    url: `${issueUrl(scope, key)}#comment-${comment.rkey}`,
+  }));
 }
 
 const reasonFor = (error: TangledCliError): IssueTrackerError["reason"] =>
@@ -150,23 +143,40 @@ export const make: Effect.Effect<IssueTrackerApi, never, TangledCli> = Effect.ge
   const viewerAccount = (cwd: string) =>
     cli.runJson({ cwd, args: ["auth", "status"], schema: TangledAuthStatusSchema }).pipe(
       Effect.mapError((cause) => failure("getViewer", cause)),
-      Effect.flatMap((logins) => {
-        const login = activeTangledLogin(logins);
-        return login !== undefined && login.valid && login.status !== "expired"
+      Effect.flatMap((status) => {
+        const login = activeTangledLogin(status);
+        return login !== undefined
           ? Effect.succeed(login)
           : Effect.fail(
               new IssueTrackerError({
                 tracker: KIND,
                 operation: "getViewer",
                 reason: "unauthenticated",
-                detail: "Run `tangled auth login <handle>` to sign the Tangled CLI in.",
+                detail: "Run `tg auth login <handle>` to sign in to Tangled.",
               }),
             );
       }),
     );
 
   const viewer = (cwd: string) =>
-    viewerAccount(cwd).pipe(Effect.map((login) => login.handle ?? login.did));
+    viewerAccount(cwd).pipe(Effect.map((status) => status.handle ?? status.did ?? "unknown"));
+
+  const resolveIssueScope = Effect.fn("TangledIssueTracker.resolveIssueScope")(function* (input: {
+    readonly cwd: string;
+    readonly scope: string;
+  }) {
+    if (!input.scope.trim().toLowerCase().startsWith("did:")) return null;
+    const repository = yield* cli
+      .runJson({
+        cwd: input.cwd,
+        args: ["repo", "view", input.scope],
+        schema: TangledRepositorySchema,
+      })
+      .pipe(Effect.mapError((cause) => failure("resolveIssueScope", cause)));
+    const owner = repository.author?.trim();
+    const name = repository.name.trim();
+    return owner && name ? `${owner}/${name}`.toLowerCase() : null;
+  });
 
   const list = Effect.fn("TangledIssueTracker.listIssues")(function* (input: {
     readonly cwd: string;
@@ -182,22 +192,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, TangledCli> = Effect.ge
     readonly sort: "updated" | "created";
   }) {
     const limit = Math.min(Math.max(input.limit, 1), 1000);
-    const tickets = yield* cli
+    const args = ["issue", "list", input.scope];
+    if (input.state !== "all") args.push("--state", input.state);
+    args.push("--limit", String(limit), "--order", "desc");
+    const page = yield* cli
       .runJson({
         cwd: input.cwd,
-        args: [
-          "issue",
-          "list",
-          "-R",
-          input.scope,
-          "--state",
-          input.state,
-          "--limit",
-          String(limit),
-          "--order",
-          "newest",
-        ],
-        schema: TangledPullListSchema,
+        args,
+        schema: TangledItemListSchema,
       })
       .pipe(Effect.mapError((cause) => failure("listIssues", cause)));
     const account =
@@ -209,14 +211,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, TangledCli> = Effect.ge
     const query = input.query?.trim().toLowerCase() ?? "";
     const assignee = input.assignee;
     const labels = (input.labels ?? []).map((label) => label.trim().toLowerCase());
-    const items = tickets
-      .map((ticket) => summaryOf(input.scope, ticket))
+    const items = page.items
+      .map((item) => summaryOf(input.scope, item))
       .filter((issue) => {
         if (input.involvement === "authored") {
           return issue.author !== null && named(issue.author.login);
         }
         if (input.involvement === "assigned") {
-          return issue.assignees.some((assignee) => named(assignee.login));
+          return issue.assignees.some((candidate) => named(candidate.login));
         }
         if (input.involvement === "mentioned") return false;
         if (
@@ -249,14 +251,14 @@ export const make: Effect.Effect<IssueTrackerApi, never, TangledCli> = Effect.ge
       .runJson({
         cwd: input.cwd,
         args: ["issue", "view", input.key, "-R", input.scope, "--comments"],
-        schema: TangledPullViewSchema,
+        schema: TangledViewSchema,
       })
       .pipe(Effect.mapError((cause) => failure("getIssue", cause)));
     const summary = summaryOf(input.scope, view);
     const comments = commentsOf(view, input.scope, input.key);
     const detail: TrackerIssueDetail = {
       ...summary,
-      body: bodyFromTicket(view),
+      body: bodyFromView(view),
       viewer: yield* viewer(input.cwd).pipe(Effect.orElseSucceed(() => null)),
       viewerPermissions: PERMISSIONS,
       states: STATES,
@@ -282,21 +284,17 @@ export const make: Effect.Effect<IssueTrackerApi, never, TangledCli> = Effect.ge
       readonly cwd: string;
       readonly scope: string;
       readonly args: ReadonlyArray<string>;
-      readonly stdin?: string;
     },
   ) =>
     cli
-      .run({
-        cwd: input.cwd,
-        args: ["-R", input.scope, ...input.args],
-        ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-      })
+      .run({ cwd: input.cwd, args: [...input.args, "-R", input.scope] })
       .pipe(Effect.mapError((cause) => failure(operation, cause)));
 
   return {
     kind: KIND,
     capabilities: CAPABILITIES,
     getViewer: (input) => viewer(input.cwd),
+    resolveIssueScope: (input) => resolveIssueScope({ cwd: input.cwd, scope: input.scope }),
     listIssues: (input) =>
       list({
         cwd: input.cwd,
@@ -325,34 +323,32 @@ export const make: Effect.Effect<IssueTrackerApi, never, TangledCli> = Effect.ge
       const created = yield* cli
         .runJson({
           cwd: input.cwd,
-          args: ["-R", input.scope, "issue", "create", "--title", input.title, "--body", "-"],
-          stdin: input.body,
+          args: ["issue", "create", input.title, "--body", input.body, "-R", input.scope],
           schema: CreatedIssueSchema,
         })
         .pipe(Effect.mapError((cause) => failure("create", cause)));
-      const key = created.uri.split("/").at(-1) ?? created.uri;
+      const key = created.rkey?.trim() || created.uri.split("/").at(-1) || created.uri;
       return {
         key,
         displayKey: issueDisplayKey(key),
-        url: created.url?.trim() ? created.url : issueUrl(input.scope, key),
+        url: issueUrl(input.scope, key),
       };
     }),
     comment: (input) =>
       write("comment", {
         cwd: input.cwd,
         scope: input.scope,
-        args: ["comment", "create", input.key, "--body", "-"],
-        stdin: input.body,
+        args: ["issue", "comment", input.key, "--body", input.body],
       }),
     update: Effect.fn("TangledIssueTracker.update")(function* (input) {
+      if (input.title === undefined && input.body === undefined) return;
       const args = ["issue", "edit", input.key];
       if (input.title !== undefined) args.push("--title", input.title);
-      if (input.body !== undefined) args.push("--body", "-");
+      if (input.body !== undefined) args.push("--body", input.body);
       yield* write("update", {
         cwd: input.cwd,
         scope: input.scope,
         args,
-        ...(input.body === undefined ? {} : { stdin: input.body }),
       });
     }),
     setState: (input) =>

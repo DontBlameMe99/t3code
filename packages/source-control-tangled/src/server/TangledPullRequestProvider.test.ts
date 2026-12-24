@@ -1,12 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as HttpClient from "effect/http/HttpClient";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as Host from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Cli from "./TangledCli.ts";
 import * as Provider from "./TangledPullRequestProvider.ts";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 interface Route {
   readonly stdout: string;
@@ -14,23 +13,14 @@ interface Route {
   readonly exitCode?: number;
 }
 
-function fakeTangled(routes: Readonly<Record<string, Route>>) {
+function fakeTg(routes: Readonly<Record<string, Route>>) {
   const calls: Array<ReadonlyArray<string>> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) => {
     const args = [...input.args];
-    const templateAt = args.indexOf("-T");
-    const template = templateAt >= 0 ? args[templateAt + 1] : "json";
-    if (templateAt >= 0) args.splice(templateAt, 2);
-    for (let index = args.indexOf("--config"); index >= 0; index = args.indexOf("--config")) {
-      args.splice(index, 2);
-    }
-    const key =
-      template !== undefined && template !== "json"
-        ? `${args.join(" ")} [${template}]`
-        : args.join(" ");
     calls.push(args);
+    const key = args.join(" ");
     const route = routes[key];
-    if (route === undefined) return Effect.die(`Unexpected tangled ${key}`);
+    if (route === undefined) return Effect.die(`Unexpected tg ${key}`);
     return Effect.succeed(
       Host.processOutput(route.stdout, {
         stderr: route.stderr ?? "",
@@ -44,21 +34,16 @@ function fakeTangled(routes: Readonly<Record<string, Route>>) {
   };
 }
 
-const signedIn = [
-  {
-    current: true,
-    handle: "alice.example",
-    did: "did:plc:alice",
-    method: "oauth",
-    via: "the default",
-    valid: true,
-    status: "valid",
-  },
-];
+const signedIn = {
+  authenticated: true,
+  status: "active",
+  did: "did:plc:alice",
+  handle: "alice.example",
+};
 
 it.effect.each([
+  'Error: not logged in; run "tg auth login" first',
   "Error: failed to refresh OAuth tokens: token refresh failed: invalid_grant",
-  "Error: Not logged in; run `tangled auth login <handle>`",
 ])("preserves authentication failures: %s", (stderr) => {
   const host = Host.layer({
     process: {
@@ -71,156 +56,138 @@ it.effect.each([
         ),
     },
   });
-  const client = HttpClient.make(() => Effect.die("No HTTP request is expected"));
   return Effect.gen(function* () {
     const provider = yield* Provider.make;
     const error = yield* provider
       .getViewer({ cwd: "/repo", host: "tangled.org" })
       .pipe(Effect.flip);
     assert.strictEqual(error.reason, "unauthenticated");
-    assert.match(error.detail, /tangled auth login/u);
-  }).pipe(
-    Effect.provide(Cli.layer.pipe(Layer.provideMerge(host))),
-    Effect.provideService(HttpClient.HttpClient, client),
-  );
+    assert.match(error.detail, /tg auth login/u);
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(host))));
 });
 
-it.effect("reports an empty account list as unauthenticated when reading the viewer", () => {
+it.effect("reports a signed-out account status as unauthenticated when reading the viewer", () => {
   const host = Host.layer({
-    process: { run: () => Effect.succeed(Host.processOutput("[]")) },
+    process: {
+      run: () => Effect.succeed(Host.processOutput(JSON.stringify({ authenticated: false }))),
+    },
   });
-  const client = HttpClient.make(() => Effect.die("No HTTP request is expected"));
   return Effect.gen(function* () {
     const provider = yield* Provider.make;
     const error = yield* provider
       .getViewer({ cwd: "/repo", host: "tangled.org" })
       .pipe(Effect.flip);
     assert.strictEqual(error.reason, "unauthenticated");
-    assert.match(error.detail, /tangled auth login/u);
-  }).pipe(
-    Effect.provide(Cli.layer.pipe(Layer.provideMerge(host))),
-    Effect.provideService(HttpClient.HttpClient, client),
-  );
+    assert.match(error.detail, /tg auth login/u);
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(host))));
 });
 
 it.effect("reads the signed-in account as the viewer", () => {
-  const tangled = fakeTangled({ "auth status": { stdout: JSON.stringify(signedIn) } });
-  const client = HttpClient.make(() => Effect.die("No HTTP request is expected"));
+  const tg = fakeTg({ "auth status --json": { stdout: JSON.stringify(signedIn) } });
   return Effect.gen(function* () {
     const provider = yield* Provider.make;
     const viewer = yield* provider.getViewer({ cwd: "/repo", host: "tangled.org" });
     assert.strictEqual(viewer, "alice.example");
-  }).pipe(
-    Effect.provide(Cli.layer.pipe(Layer.provideMerge(tangled.layer))),
-    Effect.provideService(HttpClient.HttpClient, client),
-  );
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
 });
 
-const ticket = (input: {
-  readonly rkey: string;
-  readonly title: string;
-  readonly state: string;
-  readonly createdAt: string;
-  readonly targetBranch?: string;
-  readonly handle?: string;
-}) => ({
-  uri: `at://did:plc:repo/org.tangled.track.ticket/${input.rkey}`,
-  cid: `bafyrei-${input.rkey}`,
-  state: input.state,
-  author: { did: "did:plc:alice", ...(input.handle ? { handle: input.handle } : {}) },
-  value: {
-    $type: "org.tangled.track.ticket",
-    title: { $type: "org.tangled.markup.markdown#inline", text: input.title },
-    createdAt: input.createdAt,
-    ...(input.targetBranch ? { targetBranch: input.targetBranch } : {}),
-  },
-});
-
-it.effect("lists numeric ticket keys with their patch source branches", () => {
-  const older = ticket({
+it.effect("reads tg pull requests, checks, comments, and diffs", () => {
+  const uri = "at://did:plc:repo/org.tangled.track.ticket/11";
+  const older = {
     rkey: "9",
+    uri: "at://did:plc:repo/org.tangled.track.ticket/9",
     title: "Same title",
     state: "open",
+    author: { did: "did:plc:alice", handle: "alice.example" },
     createdAt: "2026-10-12T12:00:00Z",
+    updatedAt: "2026-10-12T12:00:00Z",
+    commentCount: 0,
+    sourceBranch: "old",
     targetBranch: "main",
-    handle: "alice.example",
-  });
-  const newest = {
-    ...ticket({
-      rkey: "11",
-      title: "Same title",
-      state: "closed",
-      createdAt: "2026-10-13T12:00:00Z",
-      targetBranch: "main",
-      handle: "alice.example",
-    }),
+    head: "oldsha",
+    roundCount: 1,
+    labels: [],
+    assignees: [],
   };
-  const detailTicket = {
-    ...newest,
-    value: {
-      ...newest.value,
-      body: { $type: "org.tangled.markup.markdown", text: "Actual PR description" },
-    },
-    diff: {
-      text: "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n",
-      base: "base",
-      head: "headsha",
-    },
-    comments: [
-      {
-        uri: "at://x/comment/1",
-        body: { text: "First comment" },
-        createdAt: "2026-10-13T12:05:00Z",
-        editor: "did:plc:bob",
-      },
-      {
-        uri: "at://x/comment/2",
-        body: { text: "Second comment" },
-        createdAt: "2026-10-13T12:06:00Z",
-        editor: "did:plc:carol",
-      },
+  const newest = {
+    ...older,
+    rkey: "11",
+    uri,
+    state: "closed",
+    createdAt: "2026-10-13T12:00:00Z",
+    updatedAt: "2026-10-13T12:00:00Z",
+    sourceBranch: "current",
+    head: "headsha",
+  };
+  const pipeline = {
+    id: "pipeline-1",
+    commit: "headsha",
+    createdAt: "2026-10-13T12:00:00Z",
+    trigger: { pull: uri, action: "opened" },
+    workflows: [
+      { id: "lint", name: "Lint", status: "success" },
+      { id: "test", name: "Test", status: "running" },
     ],
   };
-  const tangled = fakeTangled({
-    "pull list -R did:plc:repo --state all --limit 1000": {
-      stdout: JSON.stringify([newest, older]),
+  const view = {
+    cid: "bafy-view",
+    uri,
+    rkey: "11",
+    title: "Same title",
+    state: "closed",
+    body: "Actual PR description",
+    author: { did: "did:plc:alice", handle: "alice.example" },
+    createdAt: "2026-10-13T12:00:00Z",
+    sourceBranch: "current",
+    targetBranch: "main",
+    head: "headsha",
+    roundCount: 1,
+    labels: [],
+    assignees: [],
+    comments: [
+      {
+        rkey: "3",
+        uri: "at://x/comment/1",
+        author: { did: "did:plc:bob", handle: "bob.example" },
+        body: "First comment",
+        createdAt: "2026-10-13T12:05:00Z",
+      },
+      {
+        rkey: "4",
+        uri: "at://x/comment/2",
+        author: { did: "did:plc:carol", handle: "carol.example" },
+        body: "Second comment",
+        createdAt: "2026-10-13T12:06:00Z",
+      },
+    ],
+    pipelines: [pipeline],
+  };
+  const patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+  const tg = fakeTg({
+    "pr list did:plc:repo --limit 1000 --json": {
+      stdout: JSON.stringify({ items: [newest, older], total: 2 }),
     },
-    "pull view 11 -R did:plc:repo --no-patch [json(source_branch)]": {
-      stdout: JSON.stringify("current"),
+    "pr view 11 -R did:plc:repo --comments --checks --json": {
+      stdout: JSON.stringify(view),
     },
-    "pull view 9 -R did:plc:repo --no-patch [json(source_branch)]": {
-      stdout: JSON.stringify("old"),
+    "pr view 11 -R did:plc:repo --comments --json": {
+      stdout: JSON.stringify(view),
     },
-    "pull view 11 -R did:plc:repo --no-patch --comments": {
-      stdout: JSON.stringify(detailTicket),
+    "pr view 11 -R did:plc:repo --json": {
+      stdout: JSON.stringify(view),
     },
-    "pull view 11 -R did:plc:repo --comments": {
-      stdout: JSON.stringify(detailTicket),
+    "pr diff 11 -R did:plc:repo --json": {
+      stdout: JSON.stringify({ patch }),
     },
-    "pull view 11 -R did:plc:repo --no-patch": {
-      stdout: JSON.stringify(detailTicket),
+    "pr checks 11 -R did:plc:repo --json": {
+      stdout: JSON.stringify([pipeline]),
     },
-    "pull view 11 -R did:plc:repo": {
-      stdout: JSON.stringify(detailTicket),
+    "pipeline list did:plc:repo --limit 100 --json": {
+      stdout: JSON.stringify([pipeline]),
     },
-    "pipeline list -R did:plc:repo -L 100": {
-      stdout: JSON.stringify([
-        {
-          id: "pipeline-1",
-          commit: "headsha",
-          createdAt: "2026-10-13T12:00:00Z",
-          trigger: { pull: detailTicket.uri, action: "opened" },
-          workflows: [
-            { id: "lint", name: "Lint", status: "success" },
-            { id: "test", name: "Test", status: "running" },
-          ],
-        },
-      ]),
-    },
-    "pull close 11 -R did:plc:repo": { stdout: "" },
-    "comment create 11 -R did:plc:repo --body -": { stdout: "" },
+    "pr close 11 -R did:plc:repo": { stdout: "" },
+    "pr comment 11 -R did:plc:repo --body A comment": { stdout: "" },
   });
-  const client = HttpClient.make(() => Effect.die("Ticket numbers require no HTML lookup"));
   return Effect.gen(function* () {
     const provider = yield* Provider.make;
     const reference = {
@@ -243,6 +210,7 @@ it.effect("lists numeric ticket keys with their patch source branches", () => {
         [9, "https://tangled.org/did:plc:repo/pulls/9", "old"],
       ],
     );
+    assert.strictEqual(list.items[0]?.checksState, "pending");
     const newestOnly = yield* provider.listChangeRequests({
       ...reference,
       state: "all",
@@ -289,42 +257,41 @@ it.effect("lists numeric ticket keys with their patch source branches", () => {
     assert.deepStrictEqual(
       activity.comments.map((comment) => [comment.id, comment.body, comment.author?.login]),
       [
-        ["at://x/comment/1", "First comment", "did:plc:bob"],
-        ["at://x/comment/2", "Second comment", "did:plc:carol"],
+        ["at://x/comment/1", "First comment", "bob.example"],
+        ["at://x/comment/2", "Second comment", "carol.example"],
       ],
     );
     assert.strictEqual(activity.overviewThreads?.length, 2);
     const diff = yield* provider.getDiff(reference);
-    assert.strictEqual(diff.patch, detailTicket.diff.text);
+    assert.strictEqual(diff.patch, patch);
     assert.strictEqual(diff.truncated, false);
     const summary = yield* provider.runAction({ ...reference, action: "close" });
     assert.strictEqual(summary?.state, "closed");
     yield* provider.comment({ ...reference, body: "A comment" });
-  }).pipe(
-    Effect.provide(Cli.layer.pipe(Layer.provideMerge(tangled.layer))),
-    Effect.provideService(HttpClient.HttpClient, client),
-  );
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
 });
 
-it.effect("parses fork source branches and marks the pull request as cross-repository", () => {
-  const pull = ticket({
+it.effect("reads a merged pull request's source branch", () => {
+  const pull = {
     rkey: "12",
+    uri: "at://did:plc:repo/org.tangled.track.ticket/12",
     title: "Forked PR",
-    state: "completed",
+    state: "merged",
+    author: { did: "did:plc:alice", handle: "alice.example" },
     createdAt: "2026-10-14T12:00:00Z",
+    updatedAt: "2026-10-14T12:00:00Z",
+    commentCount: 0,
+    sourceBranch: "feature/fork",
     targetBranch: "main",
-    handle: "alice.example",
-  });
-  const tangled = fakeTangled({
-    "pull list -R alice.example/repo --state all --limit 1000": {
-      stdout: JSON.stringify([pull]),
+    labels: [],
+    assignees: [],
+  };
+  const tg = fakeTg({
+    "pr list alice.example/repo --limit 1000 --json": {
+      stdout: JSON.stringify({ items: [pull], total: 1 }),
     },
-    "pull view 12 -R alice.example/repo --no-patch [json(source_branch)]": {
-      stdout: JSON.stringify("bob.example/repo:feature/fork"),
-    },
-    "pipeline list -R alice.example/repo -L 100": { stdout: "[]" },
+    "pipeline list alice.example/repo --limit 100 --json": { stdout: "[]" },
   });
-  const client = HttpClient.make(() => Effect.die("No HTTP request is expected"));
   return Effect.gen(function* () {
     const provider = yield* Provider.make;
     const list = yield* provider.listChangeRequests({
@@ -337,10 +304,92 @@ it.effect("parses fork source branches and marks the pull request as cross-repos
       limit: 10,
     });
     assert.strictEqual(list.items[0]?.headBranch, "feature/fork");
-    assert.strictEqual(list.items[0]?.headRepositoryNameWithOwner, "bob.example/repo");
     assert.strictEqual(list.items[0]?.state, "merged");
-  }).pipe(
-    Effect.provide(Cli.layer.pipe(Layer.provideMerge(tangled.layer))),
-    Effect.provideService(HttpClient.HttpClient, client),
-  );
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
+});
+
+it.effect("sends edits, comments, reruns, and merges through tg", () => {
+  const pull = {
+    rkey: "11",
+    uri: "at://did:plc:repo/org.tangled.track.ticket/11",
+    title: "A PR",
+    state: "open",
+    author: { did: "did:plc:alice", handle: "alice.example" },
+    createdAt: "2026-10-14T12:00:00Z",
+    updatedAt: "2026-10-14T12:00:00Z",
+    commentCount: 0,
+    sourceBranch: "feature",
+    targetBranch: "main",
+    labels: [],
+    assignees: [],
+  };
+  const view = {
+    ...pull,
+    body: "",
+    comments: [],
+  };
+  const tg = fakeTg({
+    "pr list alice.example/repo --limit 1000 --json": {
+      stdout: JSON.stringify({ items: [pull], total: 1 }),
+    },
+    "pr view 11 -R alice.example/repo --json": { stdout: JSON.stringify(view) },
+    "pr merge 11 -R alice.example/repo --squash": { stdout: "" },
+    "pr edit 11 -R alice.example/repo --title New title --body New body": { stdout: "" },
+    "pr comment 11 -R alice.example/repo --body Hello": { stdout: "" },
+    "comment edit at://x/comment/1 -R alice.example/repo --body Edited": { stdout: "" },
+    "pipeline retry pipeline-1 -w test -R alice.example/repo": { stdout: "" },
+  });
+  return Effect.gen(function* () {
+    const provider = yield* Provider.make;
+    const reference = {
+      cwd: "/repo",
+      host: "tangled.org",
+      repository: "alice.example/repo",
+      number: 11,
+    };
+    yield* provider.runAction({ ...reference, action: "merge", mergeMethod: "squash" });
+    const updateChangeRequest = provider.updateChangeRequest;
+    assert(updateChangeRequest !== undefined);
+    yield* updateChangeRequest({ ...reference, title: "New title", body: "New body" });
+    yield* provider.comment({ ...reference, body: "Hello" });
+    const updateComment = provider.updateComment;
+    assert(updateComment !== undefined);
+    yield* updateComment({
+      ...reference,
+      commentId: "at://x/comment/1",
+      kind: "issue-comment",
+      body: "Edited",
+    });
+    const rerunChecks = provider.rerunChecks;
+    assert(rerunChecks !== undefined);
+    assert.deepStrictEqual(
+      yield* rerunChecks({
+        ...reference,
+        checks: [
+          { name: "Test", url: null, nativeId: "pipeline-1/test" },
+          { name: "No native", url: null },
+        ],
+      }),
+      [
+        { name: "Test", rerun: true, detail: null },
+        {
+          name: "No native",
+          rerun: false,
+          detail: "Tangled did not name the pipeline workflow for this check.",
+        },
+      ],
+    );
+    for (const expected of [
+      "pr merge 11 -R alice.example/repo --squash",
+      "pr edit 11 -R alice.example/repo --title New title --body New body",
+      "pr comment 11 -R alice.example/repo --body Hello",
+      "comment edit at://x/comment/1 -R alice.example/repo --body Edited",
+      "pipeline retry pipeline-1 -w test -R alice.example/repo",
+    ]) {
+      assert.ok(
+        tg.calls.some((args) => args.join(" ") === expected),
+        expected,
+      );
+    }
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
 });

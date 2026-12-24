@@ -999,9 +999,13 @@ const make = Effect.gen(function* () {
       const preferFirst = (projects: ReadonlyArray<SupportedProject>) =>
         projects.find((project) => project.project.id === preferredProjectId) ?? projects[0];
       const scope = link.scope.toLowerCase();
-      const serve = (candidates: ReadonlyArray<SupportedProject>) => {
+      const serve = (
+        candidates: ReadonlyArray<SupportedProject>,
+        servedLink: typeof link = link,
+      ) => {
+        const wanted = servedLink.scope.toLowerCase();
         const own =
-          preferFirst(candidates.filter((project) => project.scope.toLowerCase() === scope)) ??
+          preferFirst(candidates.filter((project) => project.scope.toLowerCase() === wanted)) ??
           preferFirst(
             candidates.filter(
               (project) => project.scope.toLowerCase() === gitHost?.link.scopeAlias,
@@ -1011,7 +1015,7 @@ const make = Effect.gen(function* () {
         if (lender === undefined) return null;
         const served = {
           ...lender,
-          scope: own === undefined ? link.scope : lender.scope,
+          scope: own === undefined ? servedLink.scope : lender.scope,
           writable: own !== undefined,
         };
         const resolved = {
@@ -1019,13 +1023,36 @@ const make = Effect.gen(function* () {
           tracker: lender.tracker,
           host: lender.host,
           scope: served.scope,
-          key: link.key,
+          key: servedLink.key,
           writable: served.writable,
         };
         return { lender, served, resolved };
       };
       if (standalone === null) {
-        const found = serve(onTracker);
+        let servedLink = link;
+        const exact = onTracker.some(
+          (project) =>
+            project.scope.toLowerCase() === scope ||
+            project.scope.toLowerCase() === gitHost?.link.scopeAlias,
+        );
+        if (!exact) {
+          const lender = preferFirst(onTracker);
+          const resolveIssueScope = lender?.api.resolveIssueScope;
+          if (lender !== undefined && resolveIssueScope !== undefined) {
+            const canonical = yield* resolveIssueScope({
+              cwd: lender.project.workspaceRoot,
+              host: lender.host,
+              scope: link.scope,
+            }).pipe(Effect.catchCause(() => Effect.succeed(null)));
+            if (
+              canonical !== null &&
+              onTracker.some((project) => project.scope.toLowerCase() === canonical.toLowerCase())
+            ) {
+              servedLink = { ...link, scope: canonical };
+            }
+          }
+        }
+        const found = serve(onTracker, servedLink);
         if (found === null) {
           return yield* new IssueOperationError({
             operation: "resolveUrl",

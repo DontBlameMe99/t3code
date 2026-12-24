@@ -10,16 +10,17 @@ import {
   isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
   parseChangeRequestPath,
+  parseIssuePath,
 } from "@t3tools/source-control-core/shared/definition";
 
 const KIND = SourceControlProviderKind.make("tangled");
 
 /**
- * The appview and knot `tangled` reads when it has nothing else configured. Both are overridable in
+ * The appview and knot `tg` reads when it has nothing else configured. Both are overridable in
  * Source Control settings, which is how a self-hosted appview or a different knot is reached.
  */
 const DEFAULT_APPVIEW = "https://api.tangled.org";
-export const DEFAULT_KNOT = "knot1.tangled.sh";
+const DEFAULT_KNOT = "knot1.tangled.sh";
 
 export const settings = makeProviderSettingsSchema({
   knot: TrimmedString.pipe(
@@ -82,7 +83,7 @@ export const definition = defineSourceControl({
   publicHost: null,
   publishDescription: "tangled.org",
   publishHost: () => "tangled.org",
-  // `tangled repo create` publishes under the signed-in account unless a different knot is named.
+  // `tg repo create` publishes under the signed-in account unless a different knot is named.
   newRepositoryOwner: (account) => (account ? { owner: account } : null),
   defaultCloneTransport: "ssh",
   canonicalRepositoryKey: (key) => {
@@ -120,10 +121,17 @@ export const definition = defineSourceControl({
           /^\/(did:[a-z0-9]+:[a-z0-9]+|[^/]+\/[^/]+)\/pulls\/(\d+)(?:\/|$)/iu,
         )
       : null,
+  parseIssueUrl: (url) =>
+    isTangledHost(url.hostname)
+      ? (parseIssuePath(
+          url,
+          /^\/at:\/\/(did:[a-z0-9]+:[^/]+)\/org\.tangled\.track\.ticket\/(\d+)(?:\/|$)/iu,
+        ) ?? parseIssuePath(url, /^\/(did:[a-z0-9]+:[^/]+|[^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/iu))
+      : null,
   settings,
 });
 
-/** The SSH remote `tangled` writes, which the tangled.org proxy resolves to the owning knot. */
+/** The SSH remote `tg` writes, which the tangled.org proxy resolves to the owning knot. */
 export function repositorySshUrl(repository: string): string {
   return `git@tangled.org:${repository}`;
 }

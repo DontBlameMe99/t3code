@@ -438,6 +438,42 @@ describe("IssueService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("resolves a Tangled DID issue URL to its project's owner/repo scope", () =>
+    Effect.gen(function* () {
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "core",
+            repository: "tangled.org/core",
+            provider: "tangled",
+            host: "tangled.org",
+          }),
+        ],
+        trackers: [
+          fakeTracker({
+            kind: IssueTrackerKind.make("tangled"),
+            resolveIssueScope: (input) =>
+              Effect.succeed(
+                input.scope === "did:plc:j5hmlfdrwkvtxm7cjmu7j2is" ? "tangled.org/core" : null,
+              ),
+          }),
+        ],
+      });
+      const resolved = yield* service.resolveUrl(
+        "https://tangled.org/at://did:plc:j5hmlfdrwkvtxm7cjmu7j2is/org.tangled.track.ticket/5060",
+        "core" as ProjectId,
+      );
+      expect(resolved).toEqual({
+        projectId: "core",
+        tracker: IssueTrackerKind.make("tangled"),
+        host: "tangled.org",
+        scope: "tangled.org/core",
+        key: "5060",
+        writable: true,
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("shares one tracker read of an issue until a write or an explicit refresh", () =>
     Effect.gen(function* () {
       let reads = 0;

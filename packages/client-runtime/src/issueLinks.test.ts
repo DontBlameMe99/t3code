@@ -38,6 +38,38 @@ describe("resolveIssueLinkTarget", () => {
     expect(target?.ref).toMatchObject({ tracker: "github", host: "github.com", ...expected });
   });
 
+  it("reads Tangled issue links, including ticket AT URIs, through a Tangled project", () => {
+    const tangled = {
+      id: ProjectId.make("tangled"),
+      environmentId: EnvironmentId.make("env"),
+      repositoryIdentity: {
+        canonicalKey: "tangled.org/tangled.org/core",
+        provider: SourceControlProviderKind.make("tangled"),
+        displayName: "tangled.org/core",
+        owner: "tangled.org",
+        name: "core",
+      },
+    } as never;
+    const resolve = (url: string) => resolveIssueLinkTarget({ url, projects: [tangled] })?.ref;
+    expect(resolve("https://tangled.org/tangled.org/core/issues/5060")).toMatchObject({
+      projectId: "tangled",
+      tracker: "tangled",
+      host: "tangled.org",
+      scope: "tangled.org/core",
+      key: "5060",
+    });
+    expect(
+      resolve(
+        "https://tangled.org/at://did:plc:j5hmlfdrwkvtxm7cjmu7j2is/org.tangled.track.ticket/5060",
+      ),
+    ).toMatchObject({
+      projectId: "tangled",
+      tracker: "tangled",
+      host: "tangled.org",
+      key: "5060",
+    });
+  });
+
   it("reads a Linear link through the project bound to its team, else any bound to Linear", () => {
     const trackers = {
       trackers: [
