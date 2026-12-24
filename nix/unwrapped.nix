@@ -85,7 +85,7 @@ in {
       ;
 
     fetcherVersion = 5;
-    hash = "sha256-mUXGheE9HemGin/1T24JcpmmVgAiEq8KqJx0JnWnNj8=";
+    hash = "sha256-/wwZTqdlIr6Ct2FjBlbIIwz9poUcOz/Og/ttluZSEo4=";
   };
 
   preBuild = ''
