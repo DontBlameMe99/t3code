@@ -6835,6 +6835,7 @@
   "9ba436dab2b1d109": "필터",
   "2807ec63d88fcb0e": "오래된 댓글부터 표시",
   "1d1fb81999dc9b6b": "최신 댓글부터 표시",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [["count", "plural", { "other": ["이 대화는 일부만 불러왔습니다. 댓글 ", ["count"], "개를 불러왔으며, 나머지는 호스트에서 열어 읽으세요."] }]],
   "89b08e6096e07603": "유일한 댓글이 필터로 숨겨졌습니다.",
   "84ce901adefa398d": [["count", "plural", { "other": ["필터 때문에 댓글 ", ["count"], "개가 모두 숨겨져 있습니다."] }]],

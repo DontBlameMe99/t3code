@@ -7057,6 +7057,7 @@
   "9ba436dab2b1d109": "Filter",
   "2807ec63d88fcb0e": "Show oldest comments first",
   "1d1fb81999dc9b6b": "Show newest comments first",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [["count", "plural", { "one": ["This conversation is only partially loaded. ", ["count"], " comment is loaded; open it on the host to read the rest."], "other": ["This conversation is only partially loaded. ", ["count"], " comments are loaded; open it on the host to read the rest."] }]],
   "89b08e6096e07603": "The only comment is hidden by the filter.",
   "84ce901adefa398d": [["count", "plural", { "one": ["All ", ["count"], " comments are hidden by the filter."], "other": ["All ", ["count"], " comments are hidden by the filter."] }]],

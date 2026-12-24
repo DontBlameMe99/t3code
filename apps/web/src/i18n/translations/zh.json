@@ -6628,6 +6628,7 @@
   "9ba436dab2b1d109": "筛选",
   "2807ec63d88fcb0e": "先显示最早的评论",
   "1d1fb81999dc9b6b": "先显示最新的评论",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [["count", "plural", { "other": ["此对话仅部分加载。已加载 ", ["count"], " 条评论；请在托管平台上打开以阅读其余内容。"] }]],
   "89b08e6096e07603": "唯一的评论被筛选条件隐藏了。",
   "84ce901adefa398d": [["count", "plural", { "other": ["全部 ", ["count"], " 条评论均被筛选条件隐藏。"] }]],

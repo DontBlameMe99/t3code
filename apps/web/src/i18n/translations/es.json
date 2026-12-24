@@ -7583,6 +7583,7 @@
   "9ba436dab2b1d109": "Filtro",
   "2807ec63d88fcb0e": "Mostrar primero los comentarios más antiguos",
   "1d1fb81999dc9b6b": "Mostrar primero los comentarios más recientes",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [
     ["count", "plural", { "one": ["Esta conversación solo está cargada en parte. Hay ", ["count"], " comentario cargado; ábrela en el host para leer el resto."], "other": ["Esta conversación solo está cargada en parte. Hay ", ["count"], " comentarios cargados; ábrela en el host para leer el resto."] }]
   ],

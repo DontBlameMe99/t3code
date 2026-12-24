@@ -7642,6 +7642,7 @@
   "9ba436dab2b1d109": "フィルター",
   "2807ec63d88fcb0e": "古いコメントから表示",
   "1d1fb81999dc9b6b": "新しいコメントから表示",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [["count", "plural", { "other": ["この会話は一部しか読み込まれていません。", ["count"], " 件のコメントが読み込まれています。残りを読むにはホストで開いてください。"] }]],
   "89b08e6096e07603": "唯一のコメントはフィルターで非表示になっています。",
   "84ce901adefa398d": [["count", "plural", { "other": [["count"], " 件のコメントはすべてフィルターで非表示になっています。"] }]],
