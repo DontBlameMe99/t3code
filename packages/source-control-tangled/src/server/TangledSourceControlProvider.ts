@@ -1,9 +1,9 @@
 import {
   SourceControlProviderError,
   SourceControlProviderKind,
-  type RepositoryIdentity,
   type SourceControlRepositoryCloneUrls,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as DateTime from "effect/DateTime";

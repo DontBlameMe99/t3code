@@ -1,22 +1,23 @@
-import {
-  SourceControlProviderKind,
-  type PullRequestAction,
-  type PullRequestActor,
-  type PullRequestCapabilities,
-  type PullRequestComment,
-  type PullRequestMergeMethod,
-  type PullRequestOverviewThread,
-  type PullRequestCheckStatus,
-  type PullRequestChecksState,
-  type PullRequestState,
-  type PullRequestViewerPermissions,
-} from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type {
+  PullRequestAction,
+  PullRequestActor,
+  PullRequestCapabilities,
+  PullRequestComment,
+  PullRequestMergeMethod,
+  PullRequestOverviewThread,
+  PullRequestCheckStatus,
+  PullRequestChecksState,
+  PullRequestState,
+  PullRequestViewerPermissions,
+} from "@t3tools/contracts/pullRequest";
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 
 import {

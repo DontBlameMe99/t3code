@@ -1,12 +1,12 @@
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as Host from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as Cli from "./TangledCli.ts";
 import * as Provider from "./TangledPullRequestProvider.ts";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 interface Route {
   readonly stdout: string;
