@@ -216,4 +216,37 @@ describe("pullRequestReferenceHostTarget", () => {
       ).provider,
     ).toBe("gitlab");
   });
+
+  it("opens a Tangled pull request from a custom knot checkout in the app", () => {
+    const environmentId = EnvironmentId.make("env-1");
+    const knotProject = {
+      id: ProjectId.make("project-tangled"),
+      environmentId,
+      repositoryIdentity: {
+        canonicalKey: "knot.dontblameme.dev/dontblameme.dontblameme.dev/website",
+        provider: SourceControlProviderKind.make("tangled"),
+        displayName: "dontblameme.dontblameme.dev/website",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "https://knot.dontblameme.dev/dontblameme.dontblameme.dev/website",
+        },
+      } satisfies RepositoryIdentity,
+    };
+    expect(
+      resolveChangeRequestLinkTarget({
+        url: "https://tangled.org/dontblameme.dontblameme.dev/website/pulls/3",
+        projects: [knotProject],
+        configLoaded: () => true,
+        environmentId,
+        projectId: knotProject.id,
+        lendHostProject: true,
+      }),
+    ).toEqual({
+      project: knotProject,
+      host: "tangled.org",
+      repository: "dontblameme.dontblameme.dev/website",
+      number: 3,
+    });
+  });
 });

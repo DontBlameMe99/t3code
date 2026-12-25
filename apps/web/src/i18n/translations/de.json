@@ -7812,6 +7812,7 @@
   "9ba436dab2b1d109": "Filter",
   "2807ec63d88fcb0e": "Älteste Kommentare zuerst anzeigen",
   "1d1fb81999dc9b6b": "Neueste Kommentare zuerst anzeigen",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [
     ["count", "plural", { "one": ["Diese Unterhaltung ist nur teilweise geladen. ", ["count"], " Kommentar ist geladen; öffne sie auf dem Host, um den Rest zu lesen."], "other": ["Diese Unterhaltung ist nur teilweise geladen. ", ["count"], " Kommentare sind geladen; öffne sie auf dem Host, um den Rest zu lesen."] }]
   ],

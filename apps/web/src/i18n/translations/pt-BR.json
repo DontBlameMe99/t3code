@@ -7556,6 +7556,7 @@
   "9ba436dab2b1d109": "Filtro",
   "2807ec63d88fcb0e": "Mostrar os comentários mais antigos primeiro",
   "1d1fb81999dc9b6b": "Mostrar os comentários mais recentes primeiro",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [["count", "plural", { "one": ["Esta discussão foi carregada só em parte. ", ["count"], " comentário foi carregado; abra-a no host para ler o restante."], "other": ["Esta discussão foi carregada só em parte. ", ["count"], " comentários foram carregados; abra-a no host para ler o restante."] }]],
   "89b08e6096e07603": "O único comentário está oculto pelo filtro.",
   "84ce901adefa398d": [["count", "plural", { "one": "O comentário está oculto pelo filtro.", "other": ["Todos os ", ["count"], " comentários estão ocultos pelo filtro."] }]],

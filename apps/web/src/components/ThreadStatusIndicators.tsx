@@ -7,6 +7,7 @@ import {
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { readRightPanelSheetLayout } from "~/hooks/useRightPanelSheetLayout";
+import { resolveBranchToolbarPullRequest } from "./BranchToolbar.logic";
 
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import {
@@ -199,6 +200,8 @@ export function useThreadDisplayedPullRequest(
   > | null,
   branchPr: ThreadPr = null,
   branchSourceControlProvider?: VcsStatusResult["sourceControlProvider"],
+  // Given, the shown pull request must belong to this branch; other links stay listed.
+  branch?: string | null,
 ) {
   const m = useMessages();
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
@@ -210,10 +213,17 @@ export function useThreadDisplayedPullRequest(
     thread?.branchPullRequest,
     thread?.projectId,
   );
-  const currentLink = supportsLinks
+  const threadLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])
     : null;
-  const pr = linkedStatus?.pr ?? (currentLink === null ? branchPr : null);
+  const pr =
+    branch === undefined
+      ? (linkedStatus?.pr ?? (threadLink === null ? branchPr : null))
+      : resolveBranchToolbarPullRequest(branch, linkedStatus?.pr ?? null, branchPr);
+  const currentLink =
+    branch === undefined || !supportsLinks
+      ? threadLink
+      : ((thread?.pullRequests ?? []).find((link) => link.url === pr?.url) ?? null);
   const badge = useSharedThreadPullRequestBadge(
     environmentId,
     thread?.projectId,
@@ -225,7 +235,9 @@ export function useThreadDisplayedPullRequest(
     pr,
     status: prStatusIndicator(
       pr,
-      linkedStatus?.sourceControlProvider ?? branchSourceControlProvider,
+      linkedStatus !== null && pr === linkedStatus.pr
+        ? linkedStatus.sourceControlProvider
+        : branchSourceControlProvider,
       m,
     ),
     number: currentLink?.number ?? pr?.number,

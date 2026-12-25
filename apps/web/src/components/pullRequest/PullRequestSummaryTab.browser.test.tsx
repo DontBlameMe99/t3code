@@ -201,3 +201,21 @@ it("shows placeholders, not zero reviewers and comments, until activity loads", 
   expect(screen.container.innerText).toContain("Comments (0)");
   expect(screen.container.innerText).toContain("None");
 });
+it("explains that comment text is unavailable and directs to host when comments are truncated and empty", async () => {
+  setup();
+  await using screen = await render({
+    ...detail,
+    commentCount: 1,
+    comments: [],
+    commentsTruncated: true,
+  });
+  await vi.waitFor(() => {
+    const renderedTexts = screen.visibleText();
+    expect(renderedTexts.toLowerCase()).not.toContain("longer");
+    expect(renderedTexts.toLowerCase()).not.toContain("no comments");
+    expect(renderedTexts.toLowerCase()).toContain("host");
+    expect(renderedTexts).toContain(
+      "Comments are not available here. Open this pull request on the host to read them.",
+    );
+  });
+});

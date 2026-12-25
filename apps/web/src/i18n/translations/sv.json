@@ -7337,6 +7337,7 @@
   "9ba436dab2b1d109": "Filter",
   "2807ec63d88fcb0e": "Visa äldsta kommentarerna först",
   "1d1fb81999dc9b6b": "Visa nyaste kommentarerna först",
+  "2d722d38ea08eb6f": "Comments are not available here. Open this pull request on the host to read them.",
   "7f15a7f06acb9bb7": [
     ["count", "plural", { "one": ["Den här konversationen är bara delvis inläst. ", ["count"], " kommentar är inläst; öppna den på värden för att läsa resten."], "other": ["Den här konversationen är bara delvis inläst. ", ["count"], " kommentarer är inlästa; öppna den på värden för att läsa resten."] }]
   ],

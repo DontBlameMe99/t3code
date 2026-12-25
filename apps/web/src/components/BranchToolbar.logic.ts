@@ -1,6 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, WorktreeSubmodules } from "@t3tools/contracts/environment";
-import type { VcsRef } from "@t3tools/contracts/git";
+import type { VcsRef, VcsStatusResult } from "@t3tools/contracts/git";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
@@ -318,6 +318,16 @@ export function resolveBranchToolbarPrBranch(input: {
   resolvedActiveBranch: string | null;
 }): string | null {
   return input.activeThreadBranch === input.resolvedActiveBranch ? input.activeThreadBranch : null;
+}
+
+export function resolveBranchToolbarPullRequest(
+  branch: string | null,
+  linked: VcsStatusResult["pr"],
+  detected: VcsStatusResult["pr"],
+): VcsStatusResult["pr"] {
+  if (branch === null) return null;
+  if (detected?.headRef === branch) return detected;
+  return linked?.headRef === branch ? linked : null;
 }
 
 export function resolveLocalCheckoutBranchMismatch(input: {
