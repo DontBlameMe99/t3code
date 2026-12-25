@@ -30,6 +30,7 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   return {
     thread,
     cwd: worktreePath ?? project?.workspaceRoot ?? null,
+    projectId,
     projectName: project?.title ?? m(msg("Files")),
   };
 }

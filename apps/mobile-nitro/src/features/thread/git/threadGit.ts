@@ -1,5 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
+import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
@@ -465,6 +466,28 @@ export function openThreadPullRequest(
     lendHostProject: true,
   });
   if (link === null) {
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+    const issue =
+      config?.environment.capabilities.issues === true
+        ? resolveIssueLinkTarget({
+            url,
+            projects: projects.filter((project) => project.environmentId === target.environmentId),
+            preferredProjectId: target.projectId,
+          })
+        : null;
+    if (issue !== null) {
+      navigation.push("Issue", {
+        environmentId: target.environmentId,
+        projectId: issue.ref.projectId,
+        tracker: issue.ref.tracker,
+        ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
+        scope: issue.ref.scope,
+        issueKey: issue.ref.key,
+        title: `#${issue.ref.key}`,
+        url,
+      });
+      return;
+    }
     openUrl(url);
     return;
   }

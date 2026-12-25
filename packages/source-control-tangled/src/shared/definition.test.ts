@@ -45,3 +45,23 @@ describe("Tangled issue URLs", () => {
     }
   });
 });
+
+describe("Tangled pull request URLs", () => {
+  it("reads pull request paths and legacy ticket AT URIs", () => {
+    expect(
+      definition.parseChangeRequestUrl(
+        new URL("https://tangled.org/alice.example/repo/pulls/42/latest"),
+      ),
+    ).toMatchObject({ host: "tangled.org", repository: "alice.example/repo", number: 42 });
+    expect(
+      definition.parseChangeRequestUrl(
+        new URL("https://tangled.org/at://did:plc:abc123/org.tangled.pull.ticket/42"),
+      ),
+    ).toMatchObject({ host: "tangled.org", repository: "did%3aplc%3aabc123", number: 42 });
+    expect(
+      definition.isChangeRequestReference(
+        "https://tangled.org/at://did:plc:abc123/org.tangled.pull.ticket/42",
+      ),
+    ).toBe(true);
+  });
+});

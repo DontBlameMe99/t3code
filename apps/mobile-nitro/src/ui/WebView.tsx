@@ -61,7 +61,9 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
   readonly source: WebViewSource;
   /** Top-frame documents the view may show; `source.url` is always allowed. */
   readonly allowedURLs?: ReadonlyArray<string>;
-  /** Links the user taps away from allowed pages, and new windows, open in Safari. */
+  /** Handles links tapped away from allowed pages and new windows before they open externally. */
+  readonly onOpenLink?: (url: string) => void;
+  /** Open links tapped away from allowed pages and new windows in Safari when `onOpenLink` is unset. */
   readonly opensLinksExternally?: boolean;
   readonly javaScriptEnabled?: boolean;
   readonly ephemeral?: boolean;
@@ -86,13 +88,26 @@ export interface WebViewProps extends Pick<SharedViewProps, "layout" | "style"> 
  */
 export function WebView(props: WebViewProps) {
   const handlers = useRef(props);
+  const viewRef = useRef<NativeWebView | null>(null);
+  const hasOpenLink = props.onOpenLink !== undefined;
   useLayoutEffect(() => {
     handlers.current = props;
   });
+  useLayoutEffect(() => {
+    const view = viewRef.current;
+    if (view === null) return;
+    view.setOnOpenLink(hasOpenLink ? (url) => handlers.current.onOpenLink?.(url) : undefined);
+  }, [hasOpenLink]);
   // Stable, so React attaches each native view once; handlers read the latest props.
   const [attach] = useState(() => (view: NativeWebView | null) => {
+    viewRef.current = view;
     if (view === null) return;
     view.setOnMessage((data) => handlers.current.onMessage?.(data));
+    view.setOnOpenLink(
+      handlers.current.onOpenLink === undefined
+        ? undefined
+        : (url) => handlers.current.onOpenLink?.(url),
+    );
     view.setOnLoadEnd((url) => handlers.current.onLoadEnd?.(url));
     view.setOnLoadError((status, description) =>
       handlers.current.onLoadError?.(status, description),
@@ -104,7 +119,9 @@ export function WebView(props: WebViewProps) {
     );
     return () => {
       detach?.();
+      if (viewRef.current === view) viewRef.current = null;
       view.setOnMessage(undefined);
+      view.setOnOpenLink(undefined);
       view.setOnLoadEnd(undefined);
       view.setOnLoadError(undefined);
       view.setOnTerminate(undefined);

@@ -58,6 +58,17 @@ function tangledChangeRequestHost(link: ChangeRequestLink | CommitLink): string 
   return isTangledHost(link.host) ? "tangled.org" : link.host.toLowerCase();
 }
 
+function parseTangledChangeRequestUrl(url: URL) {
+  if (!isTangledHost(url.hostname)) return null;
+  return (
+    parseChangeRequestPath(
+      url,
+      /^\/at:\/\/(did:[a-z0-9]+:[a-z0-9]+)\/org\.tangled\.pull\.ticket\/(\d+)(?:\/|$)/iu,
+    ) ??
+    parseChangeRequestPath(url, /^\/(did:[a-z0-9]+:[a-z0-9]+|[^/]+\/[^/]+)\/pulls\/(\d+)(?:\/|$)/iu)
+  );
+}
+
 export const definition = defineSourceControl({
   kind: KIND,
   label: "Tangled",
@@ -101,7 +112,13 @@ export const definition = defineSourceControl({
   changeRequestUrlFromReferenceAutolink: () => null,
   reviewSummaryRequired: () => false,
   checkoutCommandArgument: () => null,
-  isChangeRequestReference: () => false,
+  isChangeRequestReference: (url) => {
+    try {
+      return parseTangledChangeRequestUrl(new URL(url)) !== null;
+    } catch {
+      return false;
+    }
+  },
   checkoutChangeRequestHost: () => null,
   // Knot remotes are clones of the same appview-hosted repository; their change requests live
   // under tangled.org regardless of which knot serves the git remote.
@@ -114,13 +131,7 @@ export const definition = defineSourceControl({
     isTangledHost(hostname)
       ? { kind: KIND, name: "Tangled", baseUrl: `https://${hostname}` }
       : null,
-  parseChangeRequestUrl: (url) =>
-    isTangledHost(url.hostname)
-      ? parseChangeRequestPath(
-          url,
-          /^\/(did:[a-z0-9]+:[a-z0-9]+|[^/]+\/[^/]+)\/pulls\/(\d+)(?:\/|$)/iu,
-        )
-      : null,
+  parseChangeRequestUrl: parseTangledChangeRequestUrl,
   parseIssueUrl: (url) =>
     isTangledHost(url.hostname)
       ? (parseIssuePath(

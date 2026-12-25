@@ -116,11 +116,13 @@ export function useOpenPullRequest(options?: {
   readonly context?: PullRequestContext;
 }) {
   const route = useRoute();
+  const projects = useProjects();
   const routeContext = route.params as
     | {
         environmentId?: string | string[];
         projectId?: string | string[];
         threadId?: string | string[];
+        cwd?: string | string[];
       }
     | undefined;
   const first = (value: string | string[] | undefined) => {
@@ -134,8 +136,17 @@ export function useOpenPullRequest(options?: {
       ? { environmentId: EnvironmentId.make(environmentId), threadId: ThreadId.make(threadId) }
       : null,
   );
+  const routeCwd = first(routeContext?.cwd);
   const projectId =
-    options?.context?.projectId ?? first(routeContext?.projectId) ?? thread?.projectId;
+    options?.context?.projectId ??
+    first(routeContext?.projectId) ??
+    thread?.projectId ??
+    (routeCwd === undefined
+      ? undefined
+      : projects.find(
+          (project) =>
+            project.environmentId === environmentId && project.workspaceRoot === routeCwd,
+        )?.id);
   const navigateToPullRequest = useNavigateToPullRequest({ replace: options?.replace });
   return (url: string) =>
     navigateToPullRequest(

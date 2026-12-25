@@ -441,8 +441,10 @@ function openMessageLink(
       }
       return;
     case "web": {
-      const projectId = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))
-        ?.projection.thread.projectId;
+      const projectId =
+        appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef))?.projection.thread
+          .projectId ??
+        appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.projectId;
       if (projectId == null) openUrl(target.url);
       else {
         openThreadPullRequest(

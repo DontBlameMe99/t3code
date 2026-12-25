@@ -11,14 +11,25 @@ import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 
 /** apps/mobile's WorkspaceFileWebPreview: an HTML file rendered from its signed URL. */
-export function HtmlFilePreview(props: { readonly url: string | null }) {
+export function HtmlFilePreview(props: {
+  readonly url: string | null;
+  readonly onOpenLink?: (url: string) => void;
+}) {
   const file = useUnloadedAssetUrl(props.url);
-  return <HtmlPage key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+  return (
+    <HtmlPage
+      key={file.url}
+      url={file.url}
+      onLoaded={file.setLoaded}
+      onOpenLink={props.onOpenLink}
+    />
+  );
 }
 
 function HtmlPage(props: {
   readonly url: string | null;
   readonly onLoaded: (loaded: boolean) => void;
+  readonly onOpenLink?: (url: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -70,6 +81,7 @@ function HtmlPage(props: {
           key={generation}
           source={{ url }}
           opensLinksExternally
+          onOpenLink={props.onOpenLink}
           onLoadEnd={() => {
             // Android ends a load that failed as well.
             if (failedGeneration.current === generation) return;

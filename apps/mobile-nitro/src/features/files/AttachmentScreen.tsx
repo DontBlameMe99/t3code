@@ -20,12 +20,12 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
-import { useRoute } from "nitro-ui-navigation";
+import { useCallback, useEffect, useState } from "react";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { copyText, randomUUID, t3Platform } from "../../platform/native.ts";
+import { copyText, openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useShownAssetUrl } from "../../state/assets.ts";
 import { threadPendingMessageAtom } from "../../state/threadOutbox.ts";
@@ -37,6 +37,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
+import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { attachmentViewer } from "./attachmentViewer.ts";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
@@ -53,6 +54,7 @@ import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
 import { VideoFilePreview } from "./VideoFilePreview.tsx";
 import { ZipArchiveView } from "./ZipArchiveView.tsx";
+import { useThreadWorkspace } from "./threadWorkspace.ts";
 
 class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("AttachmentTextError", {
   message: Schema.String,
@@ -103,7 +105,7 @@ export function ThreadAttachmentScreen() {
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
   const { attachment, environmentId, threadId } = params;
   return "id" in attachment ? (
-    <AttachmentContent environmentId={environmentId} attachment={attachment} />
+    <AttachmentContent environmentId={environmentId} threadId={threadId} attachment={attachment} />
   ) : (
     <PendingRecording environmentId={environmentId} threadId={threadId} attachment={attachment} />
   );
@@ -161,6 +163,7 @@ function PendingRecording(
     return (
       <AttachmentContent
         environmentId={environmentId}
+        threadId={threadId}
         attachment={opened ?? attachment}
         localAudioUrl={localUrl}
       />
@@ -187,9 +190,23 @@ function PendingRecording(
 
 function AttachmentContent(props: {
   readonly environmentId: AttachmentParams["environmentId"];
+  readonly threadId: AttachmentParams["threadId"];
   readonly attachment: AttachmentParams["attachment"];
   readonly localAudioUrl?: string | null | undefined;
 }) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { projectId } = useThreadWorkspace({
+    environmentId: props.environmentId,
+    threadId: props.threadId,
+  });
+  const openLink = useCallback(
+    (url: string) => {
+      if (projectId === null) openUrl(url);
+      else
+        openThreadPullRequest(navigation, { environmentId: props.environmentId, projectId }, url);
+    },
+    [navigation, projectId, props.environmentId],
+  );
   const theme = useTheme();
   const m = useMessages();
   const locale = useFormattingLocale();
@@ -243,6 +260,7 @@ function AttachmentContent(props: {
             subtitle={subtitle}
             kind={viewer}
             ranged={attachment.sizeBytes > 0}
+            onOpenLink={openLink}
           />
         )
       ) : (
@@ -265,7 +283,7 @@ function AttachmentContent(props: {
           ) : viewer === "image" ? (
             <FittedImage url={url} />
           ) : viewer === "pdf" ? (
-            <PdfFilePreview url={url} />
+            <PdfFilePreview url={url} onOpenLink={openLink} />
           ) : viewer === "video" ? (
             <VideoFilePreview
               url={url}
@@ -274,9 +292,9 @@ function AttachmentContent(props: {
           ) : viewer === "audio" ? (
             <AudioFilePreview url={props.localAudioUrl ?? url} />
           ) : viewer === "epub" ? (
-            <EpubFilePreview url={url} name={attachment.name} />
+            <EpubFilePreview url={url} name={attachment.name} onOpenLink={openLink} />
           ) : viewer === "html" ? (
-            <HtmlFilePreview url={url} />
+            <HtmlFilePreview url={url} onOpenLink={openLink} />
           ) : (
             <SystemFilePreview url={url} name={attachment.name} />
           )}
@@ -293,6 +311,7 @@ function AttachmentText(props: {
   readonly subtitle: string;
   readonly kind: "text" | "markdown" | "svg";
   readonly ranged: boolean;
+  readonly onOpenLink: (url: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -398,7 +417,7 @@ function AttachmentText(props: {
               paddingRight: insets.right + 16,
             }}
           >
-            <Markdown text={content.text} />
+            <Markdown text={content.text} onLinkPress={props.onOpenLink} />
           </ScrollViewContent>
         </ScrollView>
       ) : (

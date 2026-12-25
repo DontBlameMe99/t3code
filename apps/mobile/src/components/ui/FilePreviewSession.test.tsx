@@ -49,6 +49,7 @@ vi.mock("./ControlPill", () => ({
   ),
 }));
 vi.mock("../../lib/openExternalUrl", () => ({ tryOpenExternalUrl: vi.fn() }));
+vi.mock("../../native/useOpenPullRequest", () => ({ useOpenPullRequest: () => vi.fn() }));
 vi.mock("react-native-pdf-jsi", () => ({
   default: () => <p>Project manual</p>,
 }));

@@ -20,14 +20,25 @@ function pdfInitialPage(url: string): number {
 }
 
 /** Native PDF viewer (PDFKit on iOS, PdfRenderer on Android) with password unlock support. */
-export function PdfFilePreview(props: { readonly url: string | null }) {
+export function PdfFilePreview(props: {
+  readonly url: string | null;
+  readonly onOpenLink?: (url: string) => void;
+}) {
   const file = useUnloadedAssetUrl(props.url);
-  return <PdfDocument key={file.url} url={file.url} onLoaded={file.setLoaded} />;
+  return (
+    <PdfDocument
+      key={file.url}
+      url={file.url}
+      onLoaded={file.setLoaded}
+      onOpenLink={props.onOpenLink}
+    />
+  );
 }
 
 function PdfDocument(props: {
   readonly url: string | null;
   readonly onLoaded: (loaded: boolean) => void;
+  readonly onOpenLink?: (url: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -110,7 +121,7 @@ function PdfDocument(props: {
           setError(message || m(msg("The PDF could not be loaded.")));
         }}
         onLinkPress={(href) => {
-          if (/^(?:https?|mailto):/i.test(href)) openUrl(href);
+          if (/^(?:https?|mailto):/i.test(href)) (props.onOpenLink ?? openUrl)(href);
         }}
       />
       {passwordPrompt !== null ? (

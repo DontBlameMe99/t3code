@@ -4,7 +4,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import { WebView } from "react-native-webview";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
-import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { FilePreviewLoading, FilePreviewNotice } from "./FilePreviewFeedback";
 
@@ -15,6 +15,7 @@ export function EpubFilePreview(props: {
   readonly onLoadError?: () => void;
 }) {
   const gt = useGT();
+  const openPullRequest = useOpenPullRequest();
   const header = useContentTopInset();
   const bottom = useContentBottomInset();
   const url = props.uri ? epubPreviewUrl(props.uri, props.name) : null;
@@ -61,7 +62,7 @@ export function EpubFilePreview(props: {
           request.url.split("#", 1)[0] === page
         }
         onOpenWindow={(event) => {
-          void tryOpenWebLink(event.nativeEvent.targetUrl, "file-preview");
+          void openPullRequest(event.nativeEvent.targetUrl);
         }}
         onLoadStart={cutLoad.handleLoadStart}
         onLoadProgress={cutLoad.handleLoadProgress}

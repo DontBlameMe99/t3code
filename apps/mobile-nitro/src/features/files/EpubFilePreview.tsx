@@ -11,10 +11,20 @@ import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 
 /** apps/mobile's EpubFilePreview: renders the server's EPUB reader page inside WebView. */
-export function EpubFilePreview(props: { readonly url: string | null; readonly name: string }) {
+export function EpubFilePreview(props: {
+  readonly url: string | null;
+  readonly name: string;
+  readonly onOpenLink?: (url: string) => void;
+}) {
   const file = useUnloadedAssetUrl(props.url);
   return (
-    <EpubPage key={file.url} url={file.url} name={props.name} onLoad={() => file.setLoaded(true)} />
+    <EpubPage
+      key={file.url}
+      url={file.url}
+      name={props.name}
+      onLoad={() => file.setLoaded(true)}
+      onOpenLink={props.onOpenLink}
+    />
   );
 }
 
@@ -22,6 +32,7 @@ function EpubPage(props: {
   readonly url: string | null;
   readonly name: string;
   readonly onLoad: () => void;
+  readonly onOpenLink?: (url: string) => void;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -62,6 +73,7 @@ function EpubPage(props: {
         source={{ url: readerUrl }}
         allowedURLs={["about:blank", "about:srcdoc", page]}
         opensLinksExternally
+        onOpenLink={props.onOpenLink}
         injectedScript='window.ReactNativeWebView.postMessage(document.getElementById("t3-epub-preview") ? "ready" : "unavailable");'
         onMessage={(data) => {
           if (data === "unavailable") handleLoadError();

@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
@@ -34,7 +34,7 @@ import {
   useCanUseSplitInspector,
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
-import { copyText } from "../../platform/native.ts";
+import { copyText, openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
@@ -58,6 +58,7 @@ import {
   reviewCommentSelectionAtom,
 } from "../review/reviewCommentSelection.ts";
 import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
+import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
@@ -131,7 +132,19 @@ export function ThreadFileScreen() {
     environmentId: params.environmentId,
     threadId: params.threadId,
   }));
-  const { cwd, projectName } = useThreadWorkspace(threadRef);
+  const { cwd, projectId, projectName } = useThreadWorkspace(threadRef);
+  const openLink = useCallback(
+    (url: string) => {
+      if (projectId === null) openUrl(url);
+      else
+        openThreadPullRequest(
+          navigation,
+          { environmentId: threadRef.environmentId, projectId },
+          url,
+        );
+    },
+    [navigation, projectId, threadRef.environmentId],
+  );
   const access = useFilesystemReadAccess(params.environmentId);
   const theme = useTheme();
   const m = useMessages();
@@ -212,6 +225,7 @@ export function ThreadFileScreen() {
     title,
     subtitle,
     onToggleFilesInspector,
+    openLink,
   };
   return (
     <>
@@ -237,6 +251,7 @@ interface FileProps {
   readonly title: string;
   readonly subtitle: string;
   readonly onToggleFilesInspector: (() => void) | undefined;
+  readonly openLink: (url: string) => void;
 }
 
 /** A binary, media, archive, or document file shown through its signed URL. */
@@ -279,13 +294,13 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
       {props.view === "image" ? (
         <FittedImage url={url} />
       ) : props.view === "pdf" ? (
-        <PdfFilePreview url={url} />
+        <PdfFilePreview url={url} onOpenLink={props.openLink} />
       ) : props.view === "video" ? (
         <VideoFilePreview url={url} media={{ name: props.title }} />
       ) : props.view === "audio" ? (
         <AudioFilePreview url={url} />
       ) : props.view === "epub" ? (
-        <EpubFilePreview url={url} name={props.title} />
+        <EpubFilePreview url={url} name={props.title} onOpenLink={props.openLink} />
       ) : (
         <ZipArchiveView name={props.title} url={url} />
       )}
@@ -492,7 +507,7 @@ function TextFile(props: FileProps & { readonly kind: TextView; readonly line?: 
         />
       );
     }
-    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} />;
+    if (previewsHtml) return <HtmlFilePreview url={htmlUrl} onOpenLink={props.openLink} />;
     if (file === null) return <ListMessage icon="ellipsis" title={m(msg("Loading file..."))} />;
     if (props.kind === "svg" && rendered) {
       return <SvgFilePreview svg={file.contents} />;
