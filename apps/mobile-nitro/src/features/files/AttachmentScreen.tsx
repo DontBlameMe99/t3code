@@ -201,9 +201,14 @@ function AttachmentContent(props: {
   });
   const openLink = useCallback(
     (url: string) => {
+      if (!/^(?:https?|mailto):/i.test(url)) return;
       if (projectId === null) openUrl(url);
       else
-        openThreadPullRequest(navigation, { environmentId: props.environmentId, projectId }, url);
+        void openThreadPullRequest(
+          navigation,
+          { environmentId: props.environmentId, projectId },
+          url,
+        );
     },
     [navigation, projectId, props.environmentId],
   );

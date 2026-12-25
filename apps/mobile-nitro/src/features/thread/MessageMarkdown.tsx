@@ -447,7 +447,7 @@ function openMessageLink(
         appAtomRegistry.get(environmentThreadShells.threadShellAtom(threadRef))?.projectId;
       if (projectId == null) openUrl(target.url);
       else {
-        openThreadPullRequest(
+        void openThreadPullRequest(
           navigation,
           { environmentId: threadRef.environmentId, projectId },
           target.url,

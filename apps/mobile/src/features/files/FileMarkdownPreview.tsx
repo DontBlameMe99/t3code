@@ -117,8 +117,9 @@ function useMarkdownSplit(markdown: string) {
 
 export function FileMarkdownPreview(props: {
   readonly cwd: string;
-  readonly captured?: boolean;
   readonly environmentId: EnvironmentId;
+  readonly projectId?: string | null;
+  readonly captured?: boolean;
   readonly markdown: string;
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
@@ -254,7 +255,13 @@ export function FileMarkdownPreview(props: {
       if (props.threadId) {
         navigation.navigate("ThreadFile", { ...params, threadId: String(props.threadId) });
       } else {
-        navigation.dispatch(StackActions.push("NewTaskFile", { ...params, cwd: props.cwd }));
+        navigation.dispatch(
+          StackActions.push("NewTaskFile", {
+            ...params,
+            cwd: props.cwd,
+            ...(props.projectId ? { projectId: props.projectId } : {}),
+          }),
+        );
       }
       return true;
     }

@@ -330,7 +330,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
       } else if (WEB_URL.test(url)) {
         const web = url.startsWith("//") ? `https:${url}` : url;
         if (environmentId === undefined || projectId === undefined) openUrl(web);
-        else openThreadPullRequest(navigation, { environmentId, projectId }, web);
+        else void openThreadPullRequest(navigation, { environmentId, projectId }, web);
       } else if (/^(?:mailto|tel):/i.test(url)) {
         openUrl(url);
       }

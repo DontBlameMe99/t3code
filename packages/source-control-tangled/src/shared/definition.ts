@@ -58,15 +58,20 @@ function tangledChangeRequestHost(link: ChangeRequestLink | CommitLink): string 
   return isTangledHost(link.host) ? "tangled.org" : link.host.toLowerCase();
 }
 
+const TANGLED_PULL_PATH = /^\/(did:[a-z0-9]+:[a-z0-9]+|[^/]+\/[^/]+)\/pulls\/(\d+)(?:\/|$)/iu;
+const TANGLED_PULL_TICKET_PATH =
+  /^\/at:\/\/(did:[a-z0-9]+:[a-z0-9]+)\/org\.tangled\.pull\.ticket\/(\d+)(?:\/|$)/iu;
+
 function parseTangledChangeRequestUrl(url: URL) {
   if (!isTangledHost(url.hostname)) return null;
-  return (
-    parseChangeRequestPath(
-      url,
-      /^\/at:\/\/(did:[a-z0-9]+:[a-z0-9]+)\/org\.tangled\.pull\.ticket\/(\d+)(?:\/|$)/iu,
-    ) ??
-    parseChangeRequestPath(url, /^\/(did:[a-z0-9]+:[a-z0-9]+|[^/]+\/[^/]+)\/pulls\/(\d+)(?:\/|$)/iu)
-  );
+  const parsed =
+    parseChangeRequestPath(url, TANGLED_PULL_TICKET_PATH) ??
+    parseChangeRequestPath(url, TANGLED_PULL_PATH);
+  if (parsed === null) return null;
+  const rawRepository =
+    TANGLED_PULL_TICKET_PATH.exec(url.pathname)?.[1] ?? TANGLED_PULL_PATH.exec(url.pathname)?.[1];
+  if (rawRepository === undefined || !/^did:/iu.test(rawRepository)) return parsed;
+  return { ...parsed, repository: rawRepository.toLowerCase() };
 }
 
 export const definition = defineSourceControl({

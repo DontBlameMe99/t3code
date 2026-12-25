@@ -143,9 +143,9 @@ private constructor(
         val normalized = target.substringBefore('#').trimEnd('/')
         if (allowedURLs.isNotEmpty() && allowedURLs.none { it.substringBefore('#').trimEnd('/') == normalized }) {
           val listener = onOpenLinkListener
-          if (listener != null) {
+          if (listener != null && request.isForMainFrame && request.hasGesture()) {
             listener.callAndForget(target)
-          } else if (opensLinksExternally) {
+          } else if (listener == null && opensLinksExternally) {
             runCatching {
               val intent = Intent(Intent.ACTION_VIEW, Uri.parse(target)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

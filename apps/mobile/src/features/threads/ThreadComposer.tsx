@@ -1172,6 +1172,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                     if (props.isDraft) {
                       navigation.navigate("NewTaskFile", {
                         environmentId: String(props.environmentId),
+                        projectId: String(props.selectedThread.projectId),
                         cwd: props.projectCwd ?? undefined,
                         path: fileRoutePathSegments(path),
                       });

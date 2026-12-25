@@ -190,14 +190,14 @@ final class WebHostView: UIView, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func openExternally(_ url: URL?) {
-    guard let url else { return }
+    guard let url,
+      let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme)
+    else { return }
     if let onOpenLink {
       onOpenLink.callAndForget(url.absoluteString)
       return
     }
-    guard opensLinksExternally,
-      let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme)
-    else { return }
+    guard opensLinksExternally else { return }
     UIApplication.shared.open(url)
   }
 

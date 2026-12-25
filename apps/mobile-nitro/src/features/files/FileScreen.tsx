@@ -135,9 +135,10 @@ export function ThreadFileScreen() {
   const { cwd, projectId, projectName } = useThreadWorkspace(threadRef);
   const openLink = useCallback(
     (url: string) => {
+      if (!/^(?:https?|mailto):/i.test(url)) return;
       if (projectId === null) openUrl(url);
       else
-        openThreadPullRequest(
+        void openThreadPullRequest(
           navigation,
           { environmentId: threadRef.environmentId, projectId },
           url,

@@ -57,7 +57,10 @@ describe("Tangled pull request URLs", () => {
       definition.parseChangeRequestUrl(
         new URL("https://tangled.org/at://did:plc:abc123/org.tangled.pull.ticket/42"),
       ),
-    ).toMatchObject({ host: "tangled.org", repository: "did%3aplc%3aabc123", number: 42 });
+    ).toMatchObject({ host: "tangled.org", repository: "did:plc:abc123", number: 42 });
+    expect(
+      definition.parseChangeRequestUrl(new URL("https://tangled.org/did:plc:abc123/pulls/42")),
+    ).toMatchObject({ host: "tangled.org", repository: "did:plc:abc123", number: 42 });
     expect(
       definition.isChangeRequestReference(
         "https://tangled.org/at://did:plc:abc123/org.tangled.pull.ticket/42",
