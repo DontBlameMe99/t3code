@@ -130,10 +130,13 @@ jobs:
         run: nix build .#t3code --print-build-logs -o result
 
       - name: Push latest Linux build to Cachix
-        if: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         run: |
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            echo "CACHIX_AUTH_TOKEN is not set; skipping Cachix push"
+            exit 0
+          fi
           nix shell nixpkgs#cachix --command bash -c '
             set -euo pipefail
             cachix authtoken "$CACHIX_AUTH_TOKEN"
@@ -142,10 +145,12 @@ jobs:
           '
 
       - name: Clear unpinned cache paths
-        if: ${{ secrets.CACHIX_AUTH_TOKEN != '' }}
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
         run: |
+          if [ -z "$CACHIX_AUTH_TOKEN" ]; then
+            exit 0
+          fi
           curl -fsS -X POST \
             -H "Authorization: Bearer $CACHIX_AUTH_TOKEN" \
             https://app.cachix.org/api/v1/cache/ranki/clear
