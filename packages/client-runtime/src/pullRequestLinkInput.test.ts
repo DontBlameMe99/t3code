@@ -133,6 +133,11 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("fj pr checkout 42")).toBe("42");
   });
 
+  it("accepts Tangled ticket AT URI pull request links", () => {
+    const url = "https://tangled.org/at://did:plc:abc123/org.tangled.pull.ticket/42";
+    expect(parsePullRequestReference(url)).toBe(url);
+  });
+
   it("accepts Azure DevOps Server pull request URLs on any host", () => {
     const url = "http://scm.example.test:8080/tfs/Collection/Project/_git/Repo/pullrequest/124";
     expect(parsePullRequestReference(url)).toBe(url);

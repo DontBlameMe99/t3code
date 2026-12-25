@@ -17,7 +17,7 @@ import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { PdfPreview } from "../../components/PdfPreview";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
-import { tryOpenWebLink } from "../../lib/openExternalUrl";
+import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useCutWebViewLoad } from "../../lib/useCutWebViewLoad";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
@@ -70,6 +70,7 @@ function DocumentWebPreview(
 ) {
   const headerInset = useContentTopInset();
   const gt = useGT();
+  const openPullRequest = useOpenPullRequest();
   const [loadProgress, setLoadProgress] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [linkedPdf, setLinkedPdf] = useState<string | null>(null);
@@ -130,7 +131,7 @@ function DocumentWebPreview(
               return false;
             }
             if (request.isTopFrame !== false && isOtherSiteWebLink(request.url, props.uri)) {
-              void tryOpenWebLink(request.url, "file-preview");
+              void openPullRequest(request.url);
               return false;
             }
             return true;

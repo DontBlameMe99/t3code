@@ -12,7 +12,6 @@ import { splitMarkdown, withMarkdownDefinitions } from "@t3tools/shared/markdown
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
-import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import {
@@ -30,6 +29,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/VideoPreviewModal";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { useMarkdownImageSource } from "../../native/useMarkdownImageSource";
+import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   SelectableMarkdownText,
@@ -117,8 +117,9 @@ function useMarkdownSplit(markdown: string) {
 
 export function FileMarkdownPreview(props: {
   readonly cwd: string;
-  readonly captured?: boolean;
   readonly environmentId: EnvironmentId;
+  readonly projectId?: string | null;
+  readonly captured?: boolean;
   readonly markdown: string;
   readonly relativePath: string;
   readonly threadId: ThreadId | null;
@@ -126,6 +127,7 @@ export function FileMarkdownPreview(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const openPullRequest = useOpenPullRequest();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
   const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
@@ -253,7 +255,13 @@ export function FileMarkdownPreview(props: {
       if (props.threadId) {
         navigation.navigate("ThreadFile", { ...params, threadId: String(props.threadId) });
       } else {
-        navigation.dispatch(StackActions.push("NewTaskFile", { ...params, cwd: props.cwd }));
+        navigation.dispatch(
+          StackActions.push("NewTaskFile", {
+            ...params,
+            cwd: props.cwd,
+            ...(props.projectId ? { projectId: props.projectId } : {}),
+          }),
+        );
       }
       return true;
     }
@@ -265,7 +273,7 @@ export function FileMarkdownPreview(props: {
     openMedia(href, true);
   };
   const onLinkPress = (href: string) => {
-    if (!openMedia(href)) void tryOpenWebLink(href, "markdown-link");
+    if (!openMedia(href)) void openPullRequest(href);
   };
 
   const refreshControl = props.onRefresh ? (

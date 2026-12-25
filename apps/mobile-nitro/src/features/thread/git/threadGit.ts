@@ -1,6 +1,11 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { resolveChangeRequestLinkTarget } from "@t3tools/client-runtime/change-request-links";
-import { type AtomCommandResult, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
+import {
+  type AtomCommandResult,
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   changeRequestTerminologyFor,
   createVcsStatusRevalidationAtomFamily,
@@ -48,6 +53,7 @@ import {
   projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
+import { issueTrackerEnvironment } from "../../../state/sourceControl.ts";
 import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
 
@@ -449,7 +455,7 @@ export function termKind(status: VcsStatusResult | null): TermKind {
 }
 
 /** Opens a change request in its PR screen when a project here reads it, else in Safari. */
-export function openThreadPullRequest(
+export async function openThreadPullRequest(
   navigation: Navigation,
   target: Pick<ThreadGitTarget, "environmentId" | "projectId">,
   url: string,
@@ -465,6 +471,40 @@ export function openThreadPullRequest(
     lendHostProject: true,
   });
   if (link === null) {
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+    const issuesEnabled = config?.environment.capabilities.issues === true;
+    const connections =
+      issuesEnabled && isStandaloneIssueLink(url)
+        ? await executeAtomQuery(
+            appAtomRegistry,
+            issueTrackerEnvironment.connections({
+              environmentId: target.environmentId,
+              input: {},
+            }),
+            { reportFailure: false, reportDefect: false },
+          )
+        : null;
+    const issue = issuesEnabled
+      ? resolveIssueLinkTarget({
+          url,
+          projects: projects.filter((project) => project.environmentId === target.environmentId),
+          preferredProjectId: target.projectId,
+          trackers: connections?._tag === "Success" ? connections.value : undefined,
+        })
+      : null;
+    if (issue !== null) {
+      navigation.push("Issue", {
+        environmentId: target.environmentId,
+        projectId: issue.ref.projectId,
+        tracker: issue.ref.tracker,
+        ...(issue.ref.host === undefined ? {} : { host: issue.ref.host }),
+        scope: issue.ref.scope,
+        issueKey: issue.ref.key,
+        title: `#${issue.ref.key}`,
+        url,
+      });
+      return;
+    }
     openUrl(url);
     return;
   }
@@ -496,7 +536,7 @@ export function openExistingPullRequest(
     );
     return;
   }
-  openThreadPullRequest(navigation, target, url);
+  void openThreadPullRequest(navigation, target, url);
 }
 
 function confirmableAction(action: GitActionRequestInput["action"]) {

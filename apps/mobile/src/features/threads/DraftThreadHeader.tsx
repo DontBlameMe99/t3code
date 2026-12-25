@@ -41,6 +41,7 @@ export function DraftThreadHeader(props: {
     if (!props.cwd || !canReadFiles) return;
     navigation.navigate("NewTaskFiles", {
       environmentId,
+      projectId: String(props.project.id),
       cwd: props.cwd,
       projectName: props.project.title,
     });

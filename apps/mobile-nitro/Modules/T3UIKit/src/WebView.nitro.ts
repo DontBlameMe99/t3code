@@ -41,6 +41,8 @@ export declare class WebView extends View {
    */
   runScript(source: string): void;
   setOnMessage(listener: ((data: string) => void) | undefined): void;
+  /** A link tapped away from allowed pages or opening a new window; when set, takes over openExternally. */
+  setOnOpenLink(listener: ((url: string) => void) | undefined): void;
   /** The top frame finished loading `url`. */
   setOnLoadEnd(listener: ((url: string) => void) | undefined): void;
   /** `status` is the HTTP status of a failed top-frame response, or 0 for a network failure. */

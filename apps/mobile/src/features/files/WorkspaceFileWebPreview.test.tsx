@@ -16,6 +16,7 @@ const webView = vi.hoisted(() => ({
 }));
 const platform = vi.hoisted(() => ({ OS: "android" }));
 const openURL = vi.hoisted(() => vi.fn(async () => {}));
+const openPullRequest = vi.hoisted(() => vi.fn(async () => true));
 
 vi.mock("react-native", () => {
   const Slot = (props: { readonly children?: ReactNode }) => <div>{props.children}</div>;
@@ -48,10 +49,13 @@ vi.mock("../../components/ui/useBarInset", () => ({ useContentTopInset: () => 0 
 vi.mock("../../lib/backHandler", () => ({ useHardwareBack: () => {} }));
 vi.mock("../../lib/attachmentDownload", () => ({ downloadAttachmentForPreview: vi.fn() }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: () => null }));
+vi.mock("../../native/useOpenPullRequest", () => ({
+  useOpenPullRequest: () => openPullRequest,
+}));
 
 import { WorkspaceFileWebPreview } from "./WorkspaceFileWebPreview";
 
-it("hands top-frame links to other sites to the system browser", async () => {
+it("hands top-frame links to other sites to the in-app link opener", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(document.createElement("div"));
   onTestFinished(() => {
@@ -64,13 +68,13 @@ it("hands top-frame links to other sites to the system browser", async () => {
 
   expect(shouldStartLoad({ url: "https://example.com/", isTopFrame: true })).toBe(false);
   await act(async () => {});
-  expect(openURL).toHaveBeenCalledWith("https://example.com/");
+  expect(openPullRequest).toHaveBeenCalledWith("https://example.com/");
 
-  openURL.mockClear();
+  openPullRequest.mockClear();
   const sameServer = "http://192.168.1.20:3773/api/assets/abc/other.html?token=t";
   expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
   expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
-  expect(openURL).not.toHaveBeenCalled();
+  expect(openPullRequest).not.toHaveBeenCalled();
 });
 
 it("reports a page that iOS cut while it loaded, but no page that finished", async () => {

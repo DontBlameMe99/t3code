@@ -236,6 +236,7 @@ function FileContent(props: {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
+  readonly projectId: string | null;
   readonly previewUri: string | null;
   readonly previewFailure: AssetUrlFailureReason | null;
   readonly onRetryPreview: () => void;
@@ -371,6 +372,7 @@ function FileContent(props: {
       ) : props.activeMode === "preview" && isMarkdown ? (
         <FileMarkdownPreview
           cwd={props.cwd}
+          projectId={props.projectId}
           environmentId={props.environmentId}
           markdown={props.fileContents}
           relativePath={props.relativePath}
@@ -396,6 +398,7 @@ function FileContent(props: {
 
 type ThreadFilesRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
+  readonly projectId?: string;
   readonly threadId?: string;
   readonly cwd?: string;
   readonly projectName?: string;
@@ -403,6 +406,7 @@ type ThreadFilesRouteScreenProps = StaticScreenProps<{
 
 type ThreadFileRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
+  readonly projectId?: string;
   readonly threadId?: string;
   readonly path: string[];
   readonly line?: string;
@@ -412,6 +416,7 @@ type ThreadFileRouteScreenProps = StaticScreenProps<{
 
 function useThreadFilesWorkspace(params: {
   readonly environmentId?: string | string[];
+  readonly projectId?: string | string[];
   readonly threadId?: string | string[];
   readonly cwd?: string | string[];
   readonly projectName?: string | string[];
@@ -421,6 +426,7 @@ function useThreadFilesWorkspace(params: {
   const routeThreadId = firstRouteParam(params.threadId);
   const routeCwd = firstRouteParam(params.cwd);
   const routeProjectName = firstRouteParam(params.projectName);
+  const routeProjectId = firstRouteParam(params.projectId);
   const { selectedThread, selectedThreadProject } = useThreadSelection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const environmentId =
@@ -429,6 +435,7 @@ function useThreadFilesWorkspace(params: {
       : (selectedThread?.environmentId ?? null);
   const threadId = routeThreadId !== null ? ThreadId.make(routeThreadId) : null;
   const project = selectedThreadProject as {
+    readonly id?: string;
     readonly title?: string;
     readonly workspaceRoot?: string;
   } | null;
@@ -436,6 +443,7 @@ function useThreadFilesWorkspace(params: {
   return {
     cwd: routeCwd ?? selectedThreadCwd ?? project?.workspaceRoot ?? null,
     environmentId,
+    projectId: routeProjectId ?? project?.id ?? null,
     projectName: routeProjectName ?? project?.title ?? "Files",
     relativePath: normalizeRoutePath(params.path),
     selectedThread,
@@ -508,9 +516,8 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const bottomInset = useUnadjustedBottomInset();
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
-  const { cwd, environmentId, projectName, selectedThread, threadId } = useThreadFilesWorkspace(
-    props.route.params,
-  );
+  const { cwd, environmentId, projectId, projectName, selectedThread, threadId } =
+    useThreadFilesWorkspace(props.route.params);
   const hasFileInspector = fileInspector.supported && threadId !== null;
   const messages = useMessages();
   const fileAccessSession = useEnvironmentQuery(
@@ -553,7 +560,9 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
     }
     const params = {
       environmentId: String(environmentId),
-      ...(threadId === null ? { cwd, projectName } : { threadId: String(threadId) }),
+      ...(threadId === null
+        ? { ...(projectId === null ? {} : { projectId }), cwd, projectName }
+        : { threadId: String(threadId) }),
       path: fileRoutePathSegments(projectPanelPath(path)),
     };
     if (threadId === null) {
@@ -676,7 +685,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const targetLine = normalizeRouteLine(firstRouteParam(params.line));
-  const { cwd, environmentId, projectName, relativePath, selectedThread, threadId } =
+  const { cwd, environmentId, projectId, projectName, relativePath, selectedThread, threadId } =
     useThreadFilesWorkspace(props.route.params);
   const messages = useMessages();
   const fileAccessSession = useEnvironmentQuery(
@@ -944,6 +953,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       navigation.dispatch(
         StackActions.push("NewTaskFile", {
           environmentId: String(environmentId),
+          ...(projectId === null ? {} : { projectId }),
           ...(cwd === null ? {} : { cwd }),
           projectName,
           path: segments,
@@ -1236,6 +1246,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           activeMode={resolvedActiveMode}
           cwd={cwd}
           environmentId={environmentId}
+          projectId={projectId}
           previewUri={previewUri}
           previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
           onRetryPreview={handleRetryPreview}

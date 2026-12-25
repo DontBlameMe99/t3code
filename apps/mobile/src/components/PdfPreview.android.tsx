@@ -13,7 +13,7 @@ import Pdf from "react-native-pdf-jsi";
 import { FilePreviewLoading, FilePreviewNotice } from "../features/files/FilePreviewFeedback";
 import { isFileResponseMismatch } from "../lib/attachmentDownload";
 import { pdfInitialPage, pdfLinkUrl, preparePdfPreview } from "../lib/pdfPreview";
-import { tryOpenExternalUrl } from "../lib/openExternalUrl";
+import { useOpenPullRequest } from "../native/useOpenPullRequest";
 import { ControlPill } from "./ui/ControlPill";
 import type { PdfPreviewProps } from "./PdfPreview";
 
@@ -72,6 +72,7 @@ function PdfPreviewSession(props: {
   readonly onRefreshedUri: (uri: string) => void;
 }) {
   const gt = useGT();
+  const openPullRequest = useOpenPullRequest();
   const m = useMessages();
   const atom = preparedPdfAtom(props.uri);
   const prepared = useAtomValue(atom);
@@ -152,7 +153,7 @@ function PdfPreviewSession(props: {
           enableDoubleTapZoom
           onLinkPress={({ url: href }) => {
             const url = pdfLinkUrl(href, props.uri);
-            if (url !== null) void tryOpenExternalUrl(url, "file-preview");
+            if (url !== null) void openPullRequest(url);
           }}
           onError={() => {
             setUnrenderable(file);
