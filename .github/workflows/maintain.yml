@@ -79,6 +79,23 @@ jobs:
             fi
           done
 
+          # GITHUB_TOKEN cannot push workflow edits; keep the fork's copies. The guard job
+          # disables inherited workflows, so upstream workflow updates are not used here.
+          while IFS= read -r path; do
+            if git cat-file -e "HEAD:${path}" 2>/dev/null; then
+              git show "HEAD:${path}" > "${path}"
+              git add -- "${path}"
+            else
+              git rm --cached --ignore-unmatch -- "${path}" >/dev/null
+              rm -f -- "${path}"
+            fi
+          done < <(git diff --name-only HEAD -- .github/workflows)
+          if [ -n "$(git diff --name-only HEAD -- .github/workflows)" ]; then
+            git merge --abort
+            echo "::error::Upstream ${tag} leaves workflow changes"
+            exit 1
+          fi
+
           printf '%s\n' "${tag#v}" > nix/version
           ./nix/update-hashes.sh
           pnpm install --frozen-lockfile
