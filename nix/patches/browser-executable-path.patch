@@ -12,15 +12,15 @@ index a93c06e8003c5..f541eb8ccb463 100644
  import * as EffectNodeStream from "@effect/platform-node/NodeStream";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import * as Cause from "effect/Cause";
-@@ -17,6 +17,7 @@ import * as Semaphore from "effect/Semaphore";
- import * as Stream from "effect/Stream";
- import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+@@ -19,6 +19,7 @@
+ import * as HttpClientRequest from "effect/http/HttpClientRequest";
+ import * as HttpClientResponse from "effect/http/HttpClientResponse";
  import * as NodeCrypto from "node:crypto";
 +import * as NodeFSP from "node:fs/promises";
  
  import * as ServerConfig from "../config.ts";
  import { openZipArchive } from "../zipArchive.ts";
-@@ -126,7 +127,7 @@ export class PreviewBrowserUnsupportedError extends Schema.TaggedError<PreviewBr
+@@ -128,7 +129,7 @@
  export class PreviewBrowser extends Context.Service<
    PreviewBrowser,
    {
@@ -29,7 +29,7 @@ index a93c06e8003c5..f541eb8ccb463 100644
      readonly executable: Effect.Effect<
        string,
        PreviewBrowserInstallError | PreviewBrowserInstallingError | PreviewBrowserUnsupportedError
-@@ -167,6 +168,39 @@ export const makePreviewBrowser = Effect.fn("PreviewBrowser.make")(function* (
+@@ -169,6 +170,39 @@
    const serviceScope = yield* Effect.scope;
    const platform = yield* HostProcess.Platform;
    const arch = yield* HostProcess.Architecture;

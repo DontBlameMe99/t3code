@@ -1,11 +1,11 @@
-import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 /**
- * The Tangled driver: repository operations and pull requests through the `tg` CLI, and default
+ * The Tangled driver: repository operations and pull requests through the `tangled` CLI, and default
  * branches through git. Pull requests can be listed, viewed with diffs and comments, created, edited,
  * commented on, merged, closed, and reopened.
  *
  * @module source-control-tangled/server/driver
  */
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   defineSourceControlDriver,
   withOwnServices,

@@ -16,11 +16,11 @@ import {
 const KIND = SourceControlProviderKind.make("tangled");
 
 /**
- * The appview and knot `tg` reads when it has nothing else configured. Both are overridable in
+ * The appview and knot `tangled` reads when it has nothing else configured. Both are overridable in
  * Source Control settings, which is how a self-hosted appview or a different knot is reached.
  */
 const DEFAULT_APPVIEW = "https://api.tangled.org";
-const DEFAULT_KNOT = "knot1.tangled.sh";
+export const DEFAULT_KNOT = "knot1.tangled.sh";
 
 export const settings = makeProviderSettingsSchema({
   knot: TrimmedString.pipe(
@@ -99,7 +99,7 @@ export const definition = defineSourceControl({
   publicHost: null,
   publishDescription: "tangled.org",
   publishHost: () => "tangled.org",
-  // `tg repo create` publishes under the signed-in account unless a different knot is named.
+  // `tangled repo create` publishes under the signed-in account unless a different knot is named.
   newRepositoryOwner: (account) => (account ? { owner: account } : null),
   defaultCloneTransport: "ssh",
   canonicalRepositoryKey: (key) => {
@@ -147,7 +147,7 @@ export const definition = defineSourceControl({
   settings,
 });
 
-/** The SSH remote `tg` writes, which the tangled.org proxy resolves to the owning knot. */
+/** The SSH remote `tangled` writes, which the tangled.org proxy resolves to the owning knot. */
 export function repositorySshUrl(repository: string): string {
   return `git@tangled.org:${repository}`;
 }
