@@ -1,10 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { GitCommandError } from "@t3tools/contracts/git";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { VcsProcessSpawnError } from "@t3tools/contracts/vcs";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -13,6 +12,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as TangledCli from "./TangledCli.ts";
+import * as TangledIssueTracker from "./TangledIssueTracker.ts";
 import * as TangledSourceControlProvider from "./TangledSourceControlProvider.ts";
 
 const context = (remoteUrl: string) =>
@@ -24,10 +24,6 @@ const context = (remoteUrl: string) =>
 
 const REMOTE = context("git@tangled.org:alice.example/repo");
 const unusedHttpClient = HttpClient.make(() => Effect.die("Unexpected HTTP request"));
-const fileSystemLayer = Layer.succeed(
-  FileSystem.FileSystem,
-  FileSystem.makeNoop({ readFileString: () => Effect.succeed("PR body") }),
-);
 
 interface Route {
   readonly stdout: string;
@@ -37,36 +33,21 @@ interface Route {
 
 interface Call {
   readonly args: ReadonlyArray<string>;
-  readonly template?: string;
-  readonly stdin?: string;
+  readonly env?: NodeJS.ProcessEnv | undefined;
 }
 
 /**
- * A `tangled` stand-in that answers from `routes`, keyed by the subcommand and its arguments.
- * Global config flags and the template flag are dropped before the key is read. Anything
+ * A `tg` stand-in that answers from `routes`, keyed by the subcommand and its arguments. Anything
  * unscripted dies, so an unexpected command is visible in the failure.
  */
-function fakeTangled(routes: Readonly<Record<string, Route>>) {
+function fakeTg(routes: Readonly<Record<string, Route>>) {
   const calls: Array<Call> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (input) => {
     const args = [...input.args];
-    const templateAt = args.indexOf("-T");
-    const template = templateAt >= 0 ? args[templateAt + 1] : undefined;
-    if (templateAt >= 0) args.splice(templateAt, 2);
-    for (let index = args.indexOf("--config"); index >= 0; index = args.indexOf("--config")) {
-      args.splice(index, 2);
-    }
-    calls.push({
-      args,
-      ...(template === undefined ? {} : { template }),
-      ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
-    });
-    const key =
-      template !== undefined && template !== "json"
-        ? `${args.join(" ")} [${template}]`
-        : args.join(" ");
+    calls.push({ args, ...(input.env === undefined ? {} : { env: input.env }) });
+    const key = args.join(" ");
     const route = routes[key];
-    if (route === undefined) return Effect.die(`Unexpected tangled ${key}`);
+    if (route === undefined) return Effect.die(`Unexpected tg ${key}`);
     return Effect.succeed(
       TestSourceControlHost.processOutput(route.stdout, {
         stderr: route.stderr ?? "",
@@ -78,72 +59,55 @@ function fakeTangled(routes: Readonly<Record<string, Route>>) {
 }
 
 const serve =
-  (tangled: ReturnType<typeof fakeTangled>, client = unusedHttpClient) =>
+  (tg: ReturnType<typeof fakeTg>, client = unusedHttpClient) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provide(
         Layer.mergeAll(
-          TangledCli.layer.pipe(Layer.provideMerge(tangled.layer)),
-          fileSystemLayer,
+          TangledCli.layer.pipe(Layer.provideMerge(tg.layer)),
           Layer.succeed(HttpClient.HttpClient, client),
         ),
       ),
     );
 
-const login = {
-  current: true,
+const signedIn = {
+  authenticated: true,
+  status: "active",
   handle: "alice.example",
   did: "did:plc:alice",
-  method: "oauth",
-  via: "the default",
-  valid: true,
-  status: "valid",
 };
 
-const ticket = (input: {
-  readonly rkey: string;
-  readonly title: string;
-  readonly state: string;
-  readonly createdAt: string;
-  readonly targetBranch?: string;
-}) => ({
-  uri: `at://did:plc:repo/org.tangled.track.ticket/${input.rkey}`,
-  cid: `bafyrei-${input.rkey}`,
-  state: input.state,
-  author: { did: "did:plc:alice", handle: "alice.example" },
-  value: {
-    $type: "org.tangled.track.ticket",
-    title: { $type: "org.tangled.markup.markdown#inline", text: input.title },
-    createdAt: input.createdAt,
-    ...(input.targetBranch ? { targetBranch: input.targetBranch } : {}),
-  },
-});
-
 describe("TangledSourceControlProvider.parseAuth", () => {
-  it("reads the signed-in account from tangled auth status", () => {
-    const signedIn = TangledSourceControlProvider.parseAuth({
-      stdout: JSON.stringify([login]),
+  it("reads the signed-in account from tg auth status", () => {
+    const result = TangledSourceControlProvider.parseAuth({
+      stdout: JSON.stringify(signedIn),
       stderr: "",
       exitCode: ChildProcessSpawner.ExitCode(0),
     });
-    assert.strictEqual(signedIn.status, "authenticated");
-    assert.deepStrictEqual(signedIn.account, Option.some("alice.example"));
-    assert.deepStrictEqual(signedIn.host, Option.some("tangled.org"));
+    assert.strictEqual(result.status, "authenticated");
+    assert.deepStrictEqual(result.account, Option.some("alice.example"));
+    assert.deepStrictEqual(result.host, Option.some("tangled.org"));
   });
 
-  it("reads an expired saved session as unauthenticated", () => {
+  it("reads a signed-out status and an expired session as unauthenticated", () => {
+    const signedOut = TangledSourceControlProvider.parseAuth({
+      stdout: JSON.stringify({ authenticated: false }),
+      stderr: "",
+      exitCode: ChildProcessSpawner.ExitCode(0),
+    });
+    assert.strictEqual(signedOut.status, "unauthenticated");
     const expired = TangledSourceControlProvider.parseAuth({
-      stdout: JSON.stringify([{ ...login, valid: false, status: "expired" }]),
+      stdout: JSON.stringify({ ...signedIn, status: "expired" }),
       stderr: "",
       exitCode: ChildProcessSpawner.ExitCode(0),
     });
     assert.strictEqual(expired.status, "unauthenticated");
   });
 
-  it("reads a signed-out CLI as unauthenticated, and unreadable output as unknown", () => {
+  it("reads unreadable output as unknown and preserves the tg login hint", () => {
     const signedOut = TangledSourceControlProvider.parseAuth({
       stdout: "",
-      stderr: "Error: Not logged in; run `tangled auth login <handle>`",
+      stderr: 'Error: not logged in; run "tg auth login" first',
       exitCode: ChildProcessSpawner.ExitCode(1),
     });
     assert.strictEqual(signedOut.status, "unauthenticated");
@@ -159,16 +123,16 @@ describe("TangledSourceControlProvider.parseAuth", () => {
 });
 
 describe("TangledSourceControlProvider.discovery", () => {
-  it("probes the tangled binary on PATH the way other CLI hosts do", () => {
+  it("probes the tg binary on PATH the way other CLI hosts do", () => {
     const { discovery } = TangledSourceControlProvider;
     assert.strictEqual(discovery.type, "cli");
-    assert.strictEqual(discovery.executable, "tangled");
+    assert.strictEqual(discovery.executable, "tg");
     assert.deepStrictEqual(discovery.versionArgs, ["--version"]);
-    assert.deepStrictEqual(discovery.authArgs, ["auth", "status", "-T", "json"]);
+    assert.deepStrictEqual(discovery.authArgs, ["auth", "status", "--json"]);
     assert.strictEqual(discovery.label, "Tangled");
   });
 
-  it("recognizes a custom knot remote through tangled repo view", () => {
+  it("recognizes a custom knot remote through tg repo view", () => {
     const discovery = TangledSourceControlProvider.discovery;
     const context = {
       provider: {
@@ -179,11 +143,17 @@ describe("TangledSourceControlProvider.discovery", () => {
       remoteName: "origin",
       remoteUrl: "https://knot.dontblameme.dev/dontblameme.dontblameme.dev/website",
     } as const;
+    assert.deepStrictEqual(discovery.remoteRefinementArgs?.(context), [
+      "repo",
+      "view",
+      "dontblameme.dontblameme.dev/website",
+      "--json",
+    ]);
     const refined = discovery.refineUnknownRemote?.({
       cwd: "/repo",
       context,
       auth: {
-        stdout: "website\n",
+        stdout: JSON.stringify({ name: "website" }),
         stderr: "",
         exitCode: ChildProcessSpawner.ExitCode(0),
       },
@@ -199,7 +169,8 @@ describe("TangledSourceControlProvider.discovery", () => {
         context,
         auth: {
           stdout: "",
-          stderr: "Error: Repository `website` of `did:plc:owner` was not found",
+          stderr:
+            'Error: resolve repository "at://did:plc:owner/org.tangled.repo.declaration/missing": API request failed (HTTP 404): RecordNotFound: record not found',
           exitCode: ChildProcessSpawner.ExitCode(1),
         },
       }),
@@ -211,7 +182,7 @@ describe("TangledSourceControlProvider.discovery", () => {
         context,
         auth: {
           stdout: "",
-          stderr: "Error: not a Tangled repository",
+          stderr: 'Error: expected handle/repo or repository DID, got "nope"',
           exitCode: ChildProcessSpawner.ExitCode(1),
         },
       }),
@@ -276,54 +247,50 @@ describe("createChangeRequest", () => {
     readonly bodyFile: string;
   }) => input;
 
-  it.effect("creates a pull request with the body on stdin", () => {
-    const tangled = fakeTangled({
-      "pull create --title Add a thing --body - --from feature --to main -R alice.example/repo": {
-        stdout: "",
-      },
+  it.effect("creates a pull request with the body file", () => {
+    const tg = fakeTg({
+      "pr create --title Add a thing --body-file /tmp/body.md --head feature --base main -R alice.example/repo":
+        { stdout: "" },
     });
     return create().pipe(
       Effect.map(() => {
-        assert.deepStrictEqual(tangled.calls, [
-          {
-            args: [
-              "pull",
-              "create",
-              "--title",
-              "Add a thing",
-              "--body",
-              "-",
-              "--from",
-              "feature",
-              "--to",
-              "main",
-              "-R",
-              "alice.example/repo",
-            ],
-            stdin: "PR body",
-          },
+        assert.deepStrictEqual(tg.calls[0]?.args, [
+          "pr",
+          "create",
+          "--title",
+          "Add a thing",
+          "--body-file",
+          "/tmp/body.md",
+          "--head",
+          "feature",
+          "--base",
+          "main",
+          "-R",
+          "alice.example/repo",
         ]);
       }),
-      serve(tangled),
+      serve(tg),
     );
   });
 
   it.effect("creates from a DID remote without passing -R, which takes no DID", () => {
-    const tangled = fakeTangled({
-      "pull create --title Add a thing --body - --from feature --to main": { stdout: "" },
+    const tg = fakeTg({
+      "pr create --title Add a thing --body-file /tmp/body.md --head feature --base main": {
+        stdout: "",
+      },
     });
     return create({
       context: context("git@tangled.org:did:plc:4ygmvhvc6kw3w7j4fmd4eiqp"),
     }).pipe(
       Effect.map(() => {
-        assert.ok(!tangled.calls[0]?.args.includes("-R"));
+        assert.ok(!tg.calls[0]?.args.includes("-R"));
       }),
-      serve(tangled),
+      serve(tg),
     );
   });
 
   it.effect("refuses a fork source repository the CLI cannot name", () => {
-    const tangled = fakeTangled({});
+    const tg = fakeTg({});
     return create({
       target: { refName: "main", repository: "alice.example/repo" },
       source: { refName: "feature", repository: "bob.example/repo" },
@@ -331,47 +298,50 @@ describe("createChangeRequest", () => {
       Effect.flip,
       Effect.map((error) => {
         assert.match(error.detail, /cannot name a fork's source repository/u);
-        assert.deepStrictEqual(tangled.calls, []);
+        assert.deepStrictEqual(tg.calls, []);
       }),
-      serve(tangled),
+      serve(tg),
     );
   });
 
   it.effect("refuses an owner-qualified head selector from another account", () => {
-    const tangled = fakeTangled({});
+    const tg = fakeTg({});
     return create({ headSelector: "bob.example:feature" }).pipe(
       Effect.flip,
       Effect.map((error) => {
         assert.match(error.detail, /bob\.example's fork/u);
-        assert.deepStrictEqual(tangled.calls, []);
+        assert.deepStrictEqual(tg.calls, []);
       }),
-      serve(tangled),
+      serve(tg),
     );
   });
 
-  it.effect("reports what tangled said when the pull request itself fails", () => {
-    const tangled = fakeTangled({
-      "pull create --title Add a thing --body - --from feature --to main -R alice.example/repo": {
-        stdout: "",
-        stderr: "Error: branch feature has no commits ahead of main",
-        exitCode: 1,
-      },
+  it.effect("reports what tg said when the pull request itself fails", () => {
+    const tg = fakeTg({
+      "pr create --title Add a thing --body-file /tmp/body.md --head feature --base main -R alice.example/repo":
+        {
+          stdout: "",
+          stderr: "Error: branch feature has no commits ahead of main",
+          exitCode: 1,
+        },
     });
     return create().pipe(
       Effect.flip,
       Effect.map((error) => {
         assert.match(error.detail, /no commits ahead/u);
-        assert.strictEqual(error.command, "tangled");
+        assert.strictEqual(error.command, "tg");
       }),
-      serve(tangled),
+      serve(tg),
     );
   });
 });
 
 describe("TangledSourceControlProvider.make", () => {
   it.effect("returns clone URLs for the repository the remote names", () => {
-    const tangled = fakeTangled({
-      "repo view -R alice.example/repo": { stdout: JSON.stringify({ name: "repo" }) },
+    const tg = fakeTg({
+      "repo view alice.example/repo --json": {
+        stdout: JSON.stringify({ name: "repo", author: "alice.example" }),
+      },
     });
     return Effect.gen(function* () {
       const provider = yield* TangledSourceControlProvider.make;
@@ -386,14 +356,14 @@ describe("TangledSourceControlProvider.make", () => {
         sshUrl: "git@tangled.org:alice.example/repo",
       });
       assert.deepStrictEqual(
-        tangled.calls.map((call) => call.args),
-        [["repo", "view", "-R", "alice.example/repo"]],
+        tg.calls.map((call) => call.args),
+        [["repo", "view", "alice.example/repo", "--json"]],
       );
-    }).pipe(serve(tangled));
+    }).pipe(serve(tg));
   });
 
-  it.effect("accepts a repository DID remote without asking tangled to resolve it", () => {
-    const tangled = fakeTangled({});
+  it.effect("accepts a repository DID remote without asking tg to resolve it", () => {
+    const tg = fakeTg({});
     return Effect.gen(function* () {
       const provider = yield* TangledSourceControlProvider.make;
       const urls = yield* provider.getRepositoryCloneUrls({
@@ -406,15 +376,16 @@ describe("TangledSourceControlProvider.make", () => {
         url: "https://tangled.org/did:plc:4ygmvhvc6kw3w7j4fmd4eiqp",
         sshUrl: "git@tangled.org:did:plc:4ygmvhvc6kw3w7j4fmd4eiqp",
       });
-      assert.deepStrictEqual(tangled.calls, []);
-    }).pipe(serve(tangled));
+      assert.deepStrictEqual(tg.calls, []);
+    }).pipe(serve(tg));
   });
 
-  it.effect("reports what tangled said when the repository does not resolve", () => {
-    const tangled = fakeTangled({
-      "repo view -R alice.example/missing": {
+  it.effect("reports what tg said when the repository does not resolve", () => {
+    const tg = fakeTg({
+      "repo view alice.example/missing --json": {
         stdout: "",
-        stderr: 'Error: repo "missing" not found for handle "alice.example"',
+        stderr:
+          'Error: resolve repository "at://did:plc:alice/org.tangled.repo.declaration/missing": API request failed (HTTP 404): RecordNotFound: record not found',
         exitCode: 1,
       },
     });
@@ -428,17 +399,19 @@ describe("TangledSourceControlProvider.make", () => {
         })
         .pipe(Effect.flip);
       assert.strictEqual(error.operation, "getRepositoryCloneUrls");
-      assert.strictEqual(error.command, "tangled");
-      assert.match(error.detail, /not found for handle/u);
-    }).pipe(serve(tangled));
+      assert.strictEqual(error.command, "tg");
+      assert.match(error.detail, /not found/u);
+    }).pipe(serve(tg));
   });
 
   it.effect.each(["alice.example", "did:plc:alice"])(
     "creates a repository for the confirmed owner %s",
     (owner) => {
-      const tangled = fakeTangled({
-        "auth status": { stdout: JSON.stringify([login]) },
-        "repo create repo": { stdout: JSON.stringify({ name: "repo" }) },
+      const tg = fakeTg({
+        "auth status --json": { stdout: JSON.stringify(signedIn) },
+        "repo create repo --json": {
+          stdout: JSON.stringify({ name: "repo", handle: "alice.example" }),
+        },
       });
       return Effect.gen(function* () {
         const provider = yield* TangledSourceControlProvider.make;
@@ -453,19 +426,19 @@ describe("TangledSourceControlProvider.make", () => {
           sshUrl: `git@tangled.org:${owner}/repo`,
         });
         assert.deepStrictEqual(
-          tangled.calls.map((call) => call.args),
+          tg.calls.map((call) => call.args),
           [
-            ["auth", "status"],
-            ["repo", "create", "repo"],
+            ["auth", "status", "--json"],
+            ["repo", "create", "repo", "--json"],
           ],
         );
-      }).pipe(serve(tangled));
+      }).pipe(serve(tg));
     },
   );
 
   it.effect("rejects a different signed-in account before creating a repository", () => {
-    const tangled = fakeTangled({
-      "auth status": { stdout: JSON.stringify([login]) },
+    const tg = fakeTg({
+      "auth status --json": { stdout: JSON.stringify(signedIn) },
     });
     return Effect.gen(function* () {
       const provider = yield* TangledSourceControlProvider.make;
@@ -474,18 +447,18 @@ describe("TangledSourceControlProvider.make", () => {
         .pipe(Effect.flip);
       assert.match(error.detail, /someone-else/u);
       assert.deepStrictEqual(
-        tangled.calls.map((call) => call.args),
-        [["auth", "status"]],
+        tg.calls.map((call) => call.args),
+        [["auth", "status", "--json"]],
       );
-    }).pipe(serve(tangled));
+    }).pipe(serve(tg));
   });
 
   it.effect.each([
-    [],
-    [{ ...login, valid: false, status: "expired" }],
-    [{ ...login, handle: "bob.example", did: "did:plc:bob" }],
-  ])("does not create when the signed-in owner cannot be confirmed: %j", (logins) => {
-    const tangled = fakeTangled({ "auth status": { stdout: JSON.stringify(logins) } });
+    { authenticated: false },
+    { ...signedIn, status: "expired" },
+    { ...signedIn, handle: "bob.example", did: "did:plc:bob" },
+  ])("does not create when the signed-in owner cannot be confirmed: %j", (status) => {
+    const tg = fakeTg({ "auth status --json": { stdout: JSON.stringify(status) } });
     return Effect.gen(function* () {
       const provider = yield* TangledSourceControlProvider.make;
       const error = yield* provider
@@ -497,16 +470,16 @@ describe("TangledSourceControlProvider.make", () => {
         .pipe(Effect.flip);
       assert.match(error.detail, /Cannot confirm/u);
       assert.deepStrictEqual(
-        tangled.calls.map((call) => call.args),
-        [["auth", "status"]],
+        tg.calls.map((call) => call.args),
+        [["auth", "status", "--json"]],
       );
-    }).pipe(serve(tangled));
+    }).pipe(serve(tg));
   });
 
   it.effect("reads the default branch from git's own symref", () => {
     const gitCalls: Array<ReadonlyArray<string>> = [];
     const layer = TestSourceControlHost.layer({
-      process: { run: () => Effect.die("tangled must not run to read a default branch.") },
+      process: { run: () => Effect.die("tg must not run to read a default branch.") },
       git: {
         execute: (input) => {
           gitCalls.push(input.args);
@@ -525,7 +498,6 @@ describe("TangledSourceControlProvider.make", () => {
       Effect.provide(
         Layer.mergeAll(
           TangledCli.layer.pipe(Layer.provideMerge(layer)),
-          fileSystemLayer,
           Layer.succeed(HttpClient.HttpClient, unusedHttpClient),
         ),
       ),
@@ -557,7 +529,6 @@ describe("TangledSourceControlProvider.make", () => {
       Effect.provide(
         Layer.mergeAll(
           TangledCli.layer.pipe(Layer.provideMerge(layer)),
-          fileSystemLayer,
           Layer.succeed(HttpClient.HttpClient, unusedHttpClient),
         ),
       ),
@@ -565,31 +536,38 @@ describe("TangledSourceControlProvider.make", () => {
   });
 
   it.effect("find only the current branch's pull requests before applying the limit", () => {
-    const oldPull = ticket({
+    const oldPull = {
       rkey: "1",
+      uri: "at://did:plc:repo/org.tangled.track.ticket/1",
       title: "Old PR",
       state: "closed",
+      author: { did: "did:plc:alice", handle: "alice.example" },
       createdAt: "2026-10-12T12:00:00Z",
+      updatedAt: "2026-10-12T12:00:00Z",
+      commentCount: 0,
+      sourceBranch: "test/pull-request",
       targetBranch: "main",
-    });
-    const currentPull = ticket({
+      labels: [],
+      assignees: [],
+    };
+    const currentPull = {
+      ...oldPull,
       rkey: "2",
+      uri: "at://did:plc:repo/org.tangled.track.ticket/2",
       title: "Current PR",
       state: "open",
       createdAt: "2026-10-12T13:00:00Z",
-      targetBranch: "main",
-    });
-    const tangled = fakeTangled({
-      "pull list -R alice.example/repo --state all --limit 1000": {
-        stdout: JSON.stringify([oldPull, currentPull]),
+      updatedAt: "2026-10-12T13:00:00Z",
+      sourceBranch: "test/another-branch",
+    };
+    const tg = fakeTg({
+      "pr list alice.example/repo --limit 1000 --json": {
+        stdout: JSON.stringify({ items: [currentPull, oldPull], total: 2 }),
       },
-      "pull view 1 -R alice.example/repo --no-patch [json(source_branch)]": {
-        stdout: JSON.stringify("test/pull-request"),
+      "pr list alice.example/repo --limit 1000 --state open --json": {
+        stdout: JSON.stringify({ items: [currentPull, oldPull], total: 2 }),
       },
-      "pull view 2 -R alice.example/repo --no-patch [json(source_branch)]": {
-        stdout: JSON.stringify("test/another-branch"),
-      },
-      "pipeline list -R alice.example/repo -L 100": { stdout: "[]" },
+      "pipeline list alice.example/repo --limit 100 --json": { stdout: "[]" },
     });
     return Effect.gen(function* () {
       const provider = yield* TangledSourceControlProvider.make;
@@ -622,11 +600,11 @@ describe("TangledSourceControlProvider.make", () => {
         }),
         [],
       );
-    }).pipe(serve(tangled));
+    }).pipe(serve(tg));
   });
 
   it.effect("still refuses to read or check out a pull request by number", () => {
-    const tangled = fakeTangled({});
+    const tg = fakeTg({});
     return Effect.gen(function* () {
       const provider = yield* TangledSourceControlProvider.make;
       for (const call of [
@@ -636,13 +614,13 @@ describe("TangledSourceControlProvider.make", () => {
         const error = yield* call.pipe(Effect.flip);
         assert.match(error.detail, /tangled\.org/u);
       }
-      assert.deepStrictEqual(tangled.calls, []);
-    }).pipe(serve(tangled));
+      assert.deepStrictEqual(tg.calls, []);
+    }).pipe(serve(tg));
   });
 });
 
 describe("TangledCli configuration", () => {
-  const runStatus = (tangled: ReturnType<typeof fakeTangled>) =>
+  const runStatus = (tg: ReturnType<typeof fakeTg>) =>
     Effect.gen(function* () {
       const cli = yield* TangledCli.TangledCli;
       return yield* cli.runJson({
@@ -650,16 +628,17 @@ describe("TangledCli configuration", () => {
         args: ["auth", "status"],
         schema: TangledCli.TangledAuthStatusSchema,
       });
-    }).pipe(Effect.provide(TangledCli.layer.pipe(Layer.provideMerge(tangled.layer))));
+    }).pipe(Effect.provide(TangledCli.layer.pipe(Layer.provideMerge(tg.layer))));
 
   it.effect("defaults to the current Tangled appview and knot", () => {
-    const tangled = fakeTangled({
-      "auth status": { stdout: JSON.stringify([login]) },
+    const tg = fakeTg({
+      "auth status --json": { stdout: JSON.stringify(signedIn) },
     });
-    return runStatus(tangled).pipe(
+    return runStatus(tg).pipe(
       Effect.map((status) => {
-        assert.deepStrictEqual(status, [login]);
+        assert.deepStrictEqual(status, signedIn);
       }),
+      serve(tg),
     );
   });
 
@@ -676,7 +655,7 @@ describe("TangledCli configuration", () => {
       process: {
         run: (input) => {
           runs.push({ args: input.args, env: input.env });
-          return Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify([login])));
+          return Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(signedIn)));
         },
       },
     });
@@ -687,25 +666,15 @@ describe("TangledCli configuration", () => {
         args: ["auth", "status"],
         schema: TangledCli.TangledAuthStatusSchema,
       });
-      assert.deepStrictEqual(runs[0]?.args, [
-        "--config",
-        "repo.default-knot=knot.example.com",
-        "auth",
-        "status",
-        "-T",
-        "json",
-      ]);
+      assert.deepStrictEqual(runs[0]?.args, ["auth", "status", "--json"]);
       assert.deepStrictEqual(runs[0]?.env, {
-        TANGLED_APPVIEW: "https://appview.example.com",
+        TG_APPVIEW: "https://appview.example.com",
+        TG_KNOT: "knot.example.com",
       });
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(TangledCli.layer.pipe(Layer.provideMerge(layer)), fileSystemLayer),
-      ),
-    );
+    }).pipe(Effect.provide(TangledCli.layer.pipe(Layer.provideMerge(layer))));
   });
 
-  it.effect("leaves a cleared field unset so tangled falls back to its own config", () => {
+  it.effect("leaves a cleared field unset so tg falls back to its own config", () => {
     const runs: Array<{ readonly args: ReadonlyArray<string>; readonly env: unknown }> = [];
     const layer = TestSourceControlHost.layer({
       settings: {
@@ -718,7 +687,7 @@ describe("TangledCli configuration", () => {
       process: {
         run: (input) => {
           runs.push({ args: input.args, env: input.env });
-          return Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify([login])));
+          return Effect.succeed(TestSourceControlHost.processOutput(JSON.stringify(signedIn)));
         },
       },
     });
@@ -729,13 +698,9 @@ describe("TangledCli configuration", () => {
         args: ["auth", "status"],
         schema: TangledCli.TangledAuthStatusSchema,
       });
-      assert.deepStrictEqual(runs[0]?.args, ["auth", "status", "-T", "json"]);
+      assert.deepStrictEqual(runs[0]?.args, ["auth", "status", "--json"]);
       assert.deepStrictEqual(runs[0]?.env, {});
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(TangledCli.layer.pipe(Layer.provideMerge(layer)), fileSystemLayer),
-      ),
-    );
+    }).pipe(Effect.provide(TangledCli.layer.pipe(Layer.provideMerge(layer))));
   });
 
   it.effect("reports a signed-out CLI as an authentication failure", () => {
@@ -745,7 +710,7 @@ describe("TangledCli configuration", () => {
           Effect.succeed(
             TestSourceControlHost.processOutput("", {
               exitCode: ChildProcessSpawner.ExitCode(1),
-              stderr: "Error: Not logged in; run `tangled auth login <handle>`",
+              stderr: 'Error: not logged in; run "tg auth login" first',
             }),
           ),
       },
@@ -760,24 +725,20 @@ describe("TangledCli configuration", () => {
         })
         .pipe(Effect.flip);
       assert.strictEqual(error.reason, "authentication");
-      assert.match(error.detail, /tangled auth login/u);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(TangledCli.layer.pipe(Layer.provideMerge(host)), fileSystemLayer),
-      ),
-    );
+      assert.match(error.detail, /tg auth login/u);
+    }).pipe(Effect.provide(TangledCli.layer.pipe(Layer.provideMerge(host))));
   });
 
-  it.effect("fails with a missing-tool error when tangled is not on PATH", () => {
+  it.effect("fails with a missing-tool error when tg is not on PATH", () => {
     const layer = TestSourceControlHost.layer({
       process: {
         run: () =>
           Effect.fail(
             new VcsProcessSpawnError({
               operation: "TangledCli.execute",
-              command: "tangled",
+              command: "tg",
               cwd: "/repo",
-              cause: new Error("spawn tangled ENOENT"),
+              cause: new Error("spawn tg ENOENT"),
             }),
           ),
       },
@@ -787,16 +748,36 @@ describe("TangledCli configuration", () => {
       const error = yield* cli
         .runJson({
           cwd: "/repo",
-          args: ["repo", "view", "-R", "alice.example/repo"],
+          args: ["repo", "view", "alice.example/repo"],
           schema: TangledCli.TangledRepositorySchema,
         })
         .pipe(Effect.flip);
       assert.strictEqual(error.reason, "missing-cli");
       assert.match(error.detail, /not found on the server PATH/u);
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(TangledCli.layer.pipe(Layer.provideMerge(layer)), fileSystemLayer),
-      ),
-    );
+      assert.match(error.detail, /`tg`/u);
+    }).pipe(Effect.provide(TangledCli.layer.pipe(Layer.provideMerge(layer))));
+  });
+});
+
+describe("TangledIssueTracker.resolveIssueScope", () => {
+  it.effect("maps a repository DID to its owner/repo scope", () => {
+    const tg = fakeTg({
+      "repo view did:plc:repo --json": {
+        stdout: JSON.stringify({
+          name: "core",
+          author: "tangled.org",
+          repoDid: "did:plc:repo",
+        }),
+      },
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* TangledIssueTracker.make;
+      const resolve = tracker.resolveIssueScope;
+      assert.ok(resolve);
+      assert.strictEqual(
+        yield* resolve({ cwd: "/repo", host: "tangled.org", scope: "did:plc:repo" }),
+        "tangled.org/core",
+      );
+    }).pipe(serve(tg));
   });
 });
