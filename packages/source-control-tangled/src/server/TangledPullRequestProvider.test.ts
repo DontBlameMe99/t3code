@@ -21,12 +21,19 @@ function fakeTg(routes: Readonly<Record<string, Route>>) {
     const key = args.join(" ");
     const route = routes[key];
     if (route === undefined) return Effect.die(`Unexpected tg ${key}`);
-    return Effect.succeed(
-      Host.processOutput(route.stdout, {
-        stderr: route.stderr ?? "",
-        exitCode: ChildProcessSpawner.ExitCode(route.exitCode ?? 0),
-      }),
-    );
+    const maxOutputBytes = input.maxOutputBytes ?? Number.POSITIVE_INFINITY;
+    const bytes = Buffer.from(route.stdout);
+    const truncated = bytes.byteLength > maxOutputBytes;
+    return Effect.succeed({
+      ...Host.processOutput(
+        truncated ? bytes.subarray(0, maxOutputBytes).toString("utf8") : route.stdout,
+        {
+          stderr: route.stderr ?? "",
+          exitCode: ChildProcessSpawner.ExitCode(route.exitCode ?? 0),
+        },
+      ),
+      stdoutTruncated: truncated,
+    });
   };
   return {
     calls,
@@ -268,6 +275,45 @@ it.effect("reads tg pull requests, checks, comments, and diffs", () => {
     const summary = yield* provider.runAction({ ...reference, action: "close" });
     assert.strictEqual(summary?.state, "closed");
     yield* provider.comment({ ...reference, body: "A comment" });
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
+});
+
+it.effect("reads a pull request whose binary diff exceeds two megabytes", () => {
+  const pull = {
+    rkey: "13",
+    uri: "at://did:plc:repo/org.tangled.track.ticket/13",
+    title: "Large binary patch",
+    state: "open",
+    author: { did: "did:plc:alice", handle: "alice.example" },
+    createdAt: "2026-10-14T12:00:00Z",
+    updatedAt: "2026-10-14T12:00:00Z",
+    commentCount: 0,
+    sourceBranch: "feature",
+    targetBranch: "main",
+    head: "headsha",
+    labels: [],
+    assignees: [],
+  };
+  const view = { ...pull, body: "", comments: [] };
+  const patch = `diff --git a/helper b/helper\nGIT binary patch\nliteral 10\n${"z".repeat(2_100_000)}\n`;
+  const tg = fakeTg({
+    "pr view 13 -R alice.example/repo --comments --checks --json": {
+      stdout: JSON.stringify(view),
+    },
+    "pr diff 13 -R alice.example/repo --json": {
+      stdout: JSON.stringify({ patch }),
+    },
+  });
+  return Effect.gen(function* () {
+    const provider = yield* Provider.make;
+    const reference = {
+      cwd: "/repo",
+      host: "tangled.org",
+      repository: "alice.example/repo",
+      number: 13,
+    };
+    const detail = yield* provider.getChangeRequest(reference);
+    assert.strictEqual(detail.changedFiles, 1);
   }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
 });
 
