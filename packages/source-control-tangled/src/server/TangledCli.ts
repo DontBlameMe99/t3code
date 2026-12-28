@@ -15,6 +15,8 @@ import * as TangledClient from "../shared/definition.ts";
 export const TG_CLI = "tg";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// `tg pr diff --json` embeds binary patches, so a normal binary file pushes it past 2 MB.
+const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 export class TangledCliError extends Schema.TaggedError<TangledCliError>()("TangledCliError", {
   cwd: Schema.String,
@@ -170,7 +172,7 @@ const make = Effect.gen(function* () {
         cwd: input.cwd,
         env,
         timeoutMs: DEFAULT_TIMEOUT_MS,
-        maxOutputBytes: 2_000_000,
+        maxOutputBytes: MAX_OUTPUT_BYTES,
         allowNonZeroExit: true,
       })
       .pipe(Effect.mapError((cause: VcsError) => fromVcsError(input.cwd, cause)));
@@ -187,6 +189,13 @@ const make = Effect.gen(function* () {
           authentication && !/auth login/iu.test(detail)
             ? `${detail} Run \`tg auth login <handle>\` and retry.`
             : detail,
+      });
+    }
+    if (result.stdoutTruncated) {
+      return yield* new TangledCliError({
+        cwd: input.cwd,
+        reason: "invalid-response",
+        detail: `tg ${input.args[0] ?? ""} output exceeded ${MAX_OUTPUT_BYTES} bytes and was truncated.`,
       });
     }
     return result.stdout;
