@@ -6,6 +6,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useUnloadedAssetUrl } from "../../state/assets.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
+import { useUnadjustedBottomInset } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -33,6 +34,7 @@ function HtmlPage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const bottomInset = useUnadjustedBottomInset();
   const { url } = props;
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
@@ -75,7 +77,7 @@ function HtmlPage(props: {
   }
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+    <View layout={{ flex: 1, paddingBottom: bottomInset }} style={{ background: theme.screen }}>
       {url === null ? null : (
         <WebView
           key={generation}
