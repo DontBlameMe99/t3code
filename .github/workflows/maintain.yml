@@ -16,7 +16,7 @@ permissions:
   actions: write
   contents: write
 concurrency:
-  group: maintain-${{ github.ref }}
+  group: maintain-${{ github.event_name == 'push' && 'push' || 'maintenance' }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
