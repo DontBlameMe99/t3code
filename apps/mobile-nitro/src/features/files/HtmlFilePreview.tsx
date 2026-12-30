@@ -84,6 +84,7 @@ function HtmlPage(props: {
           source={{ url }}
           opensLinksExternally
           onOpenLink={props.onOpenLink}
+          allowsFullscreenVideo
           onLoadEnd={() => {
             // Android ends a load that failed as well.
             if (failedGeneration.current === generation) return;
