@@ -6,8 +6,8 @@ import {
   pullFromItem,
   pullFromView,
   pullNumber,
+  stripBinaryPatches,
 } from "./tangledPulls.ts";
-
 describe("Tangled pull requests", () => {
   it("normalizes a tg list item into a pull request", () => {
     const pull = pullFromItem({
@@ -66,5 +66,36 @@ describe("Tangled pull requests", () => {
     assert.strictEqual(pullNumber("0"), null);
     assert.strictEqual(isTangledRepositoryDid("did:plc:abc123"), true);
     assert.strictEqual(isTangledRepositoryDid("alice.example/repo"), false);
+  });
+
+  it("replaces binary patch payloads with Git's notice", () => {
+    const patch = [
+      "diff --git a/logo.png b/logo.png",
+      "index 1111111..2222222 100644",
+      "GIT binary patch",
+      "literal 4",
+      "Acme",
+      "",
+      "diff --git a/old name.bin b/new name.bin",
+      "similarity index 80%",
+      "rename from old name.bin",
+      "rename to new name.bin",
+      "GIT binary patch",
+      "literal 4",
+      "Acme",
+      "",
+      "diff --git a/gone.bin b/gone.bin",
+      "deleted file mode 100644",
+      "GIT binary patch",
+      "literal 4",
+      "Acme",
+      "",
+    ].join("\n");
+    const stripped = stripBinaryPatches(patch);
+    assert.include(stripped, "Binary files a/logo.png and b/logo.png differ");
+    assert.include(stripped, "Binary files a/old name.bin and b/new name.bin differ");
+    assert.include(stripped, "Binary files a/gone.bin and /dev/null differ");
+    assert.notInclude(stripped, "GIT binary patch");
+    assert.notInclude(stripped, "Acme");
   });
 });

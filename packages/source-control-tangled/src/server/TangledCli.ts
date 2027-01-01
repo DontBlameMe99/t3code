@@ -15,7 +15,7 @@ import * as TangledClient from "../shared/definition.ts";
 export const TG_CLI = "tg";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-// `tg pr diff --json` embeds binary patches, so a normal binary file pushes it past 2 MB.
+// Most `tg` commands stay small; pull request diffs use a larger cap because `tg` embeds binary patches.
 const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 export class TangledCliError extends Schema.TaggedError<TangledCliError>()("TangledCliError", {
@@ -120,6 +120,12 @@ export class TangledCli extends Context.Service<
       readonly cwd: string;
       readonly args: ReadonlyArray<string>;
     }) => Effect.Effect<void, TangledCliError>;
+    /** Runs `tg <args>` and returns stdout even when it was cut at the output limit. */
+    readonly runText: (input: {
+      readonly cwd: string;
+      readonly args: ReadonlyArray<string>;
+      readonly maxOutputBytes?: number;
+    }) => Effect.Effect<{ readonly stdout: string; readonly truncated: boolean }, TangledCliError>;
   }
 >()("@t3tools/source-control-tangled/server/TangledCli") {}
 
@@ -159,9 +165,10 @@ const make = Effect.gen(function* () {
    * here rather than by the host, because `tg` puts the reason it failed on stderr, where the
    * host's own failure detail does not carry it.
    */
-  const invoke = Effect.fn("TangledCli.invoke")(function* (input: {
+  const runText = Effect.fn("TangledCli.runText")(function* (input: {
     readonly cwd: string;
     readonly args: ReadonlyArray<string>;
+    readonly maxOutputBytes?: number;
   }) {
     const { args: configArgs, env } = yield* environmentConfig_();
     const result = yield* process
@@ -172,7 +179,7 @@ const make = Effect.gen(function* () {
         cwd: input.cwd,
         env,
         timeoutMs: DEFAULT_TIMEOUT_MS,
-        maxOutputBytes: MAX_OUTPUT_BYTES,
+        maxOutputBytes: input.maxOutputBytes ?? MAX_OUTPUT_BYTES,
         allowNonZeroExit: true,
       })
       .pipe(Effect.mapError((cause: VcsError) => fromVcsError(input.cwd, cause)));
@@ -191,14 +198,22 @@ const make = Effect.gen(function* () {
             : detail,
       });
     }
-    if (result.stdoutTruncated) {
+    return { stdout: result.stdout, truncated: result.stdoutTruncated };
+  });
+
+  const invoke = Effect.fn("TangledCli.invoke")(function* (input: {
+    readonly cwd: string;
+    readonly args: ReadonlyArray<string>;
+  }) {
+    const { stdout, truncated } = yield* runText(input);
+    if (truncated) {
       return yield* new TangledCliError({
         cwd: input.cwd,
         reason: "invalid-response",
         detail: `tg ${input.args[0] ?? ""} output exceeded ${MAX_OUTPUT_BYTES} bytes and was truncated.`,
       });
     }
-    return result.stdout;
+    return stdout;
   });
 
   const runJson: TangledCli["Service"]["runJson"] = (input) =>
@@ -225,7 +240,7 @@ const make = Effect.gen(function* () {
       args: input.args,
     }).pipe(Effect.asVoid);
 
-  return TangledCli.of({ runJson, run });
+  return TangledCli.of({ runJson, run, runText });
 });
 
 export const layer = Layer.effect(TangledCli, make);
