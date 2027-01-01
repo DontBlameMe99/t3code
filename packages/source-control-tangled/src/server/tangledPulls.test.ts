@@ -98,4 +98,33 @@ describe("Tangled pull requests", () => {
     assert.notInclude(stripped, "GIT binary patch");
     assert.notInclude(stripped, "Acme");
   });
+
+  it("keeps later commit metadata after a trailing binary section", () => {
+    const patch = [
+      "From aaa Mon Sep 17 00:00:00 2001",
+      "Subject: [PATCH 1/2] first",
+      "diff --git a/logo.png b/logo.png",
+      "GIT binary patch",
+      "literal 4",
+      "Acme",
+      "",
+      "-- ",
+      "2.45.0",
+      "",
+      "From bbb Mon Sep 17 00:00:00 2001",
+      "Subject: [PATCH 2/2] second",
+      "diff --git a/a.txt b/a.txt",
+      "--- a/a.txt",
+      "+++ b/a.txt",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      "-- ",
+      "2.45.0",
+    ].join("\n");
+    const stripped = stripBinaryPatches(patch);
+    assert.include(stripped, "Subject: [PATCH 2/2] second");
+    assert.include(stripped, "diff --git a/a.txt b/a.txt");
+    assert.notInclude(stripped, "Acme");
+  });
 });

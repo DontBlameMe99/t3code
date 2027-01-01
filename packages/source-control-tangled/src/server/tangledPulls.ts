@@ -182,7 +182,9 @@ export function stripBinaryPatches(patch: string): string {
     const summary = binarySummary(kept.slice(headerStart));
     if (summary !== null) kept.push(summary);
     index += 1;
-    while (index < lines.length && !lines[index]!.startsWith("diff --git ")) index += 1;
+    while (index < lines.length && !/^(?:diff --git |From |-- $)/u.test(lines[index]!)) {
+      index += 1;
+    }
   }
   return kept.join("\n");
 }
