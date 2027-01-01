@@ -11,6 +11,7 @@ interface Route {
   readonly stdout: string;
   readonly stderr?: string;
   readonly exitCode?: number;
+  readonly truncated?: boolean;
 }
 
 function fakeTg(routes: Readonly<Record<string, Route>>) {
@@ -23,10 +24,14 @@ function fakeTg(routes: Readonly<Record<string, Route>>) {
     if (route === undefined) return Effect.die(`Unexpected tg ${key}`);
     const maxOutputBytes = input.maxOutputBytes ?? Number.POSITIVE_INFINITY;
     const bytes = Buffer.from(route.stdout);
-    const truncated = bytes.byteLength > maxOutputBytes;
+    const truncated = route.truncated === true || bytes.byteLength > maxOutputBytes;
     return Effect.succeed({
       ...Host.processOutput(
-        truncated ? bytes.subarray(0, maxOutputBytes).toString("utf8") : route.stdout,
+        route.truncated === true
+          ? route.stdout
+          : truncated
+            ? bytes.subarray(0, maxOutputBytes).toString("utf8")
+            : route.stdout,
         {
           stderr: route.stderr ?? "",
           exitCode: ChildProcessSpawner.ExitCode(route.exitCode ?? 0),
@@ -183,8 +188,8 @@ it.effect("reads tg pull requests, checks, comments, and diffs", () => {
     "pr view 11 -R did:plc:repo --json": {
       stdout: JSON.stringify(view),
     },
-    "pr diff 11 -R did:plc:repo --json": {
-      stdout: JSON.stringify({ patch }),
+    "pr diff 11 -R did:plc:repo --no-pager --color=never": {
+      stdout: patch,
     },
     "pr checks 11 -R did:plc:repo --json": {
       stdout: JSON.stringify([pipeline]),
@@ -278,7 +283,7 @@ it.effect("reads tg pull requests, checks, comments, and diffs", () => {
   }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
 });
 
-it.effect("reads a pull request whose binary diff exceeds two megabytes", () => {
+it.effect("strips large binary diff payloads from pull requests", () => {
   const pull = {
     rkey: "13",
     uri: "at://did:plc:repo/org.tangled.track.ticket/13",
@@ -295,13 +300,16 @@ it.effect("reads a pull request whose binary diff exceeds two megabytes", () => 
     assignees: [],
   };
   const view = { ...pull, body: "", comments: [] };
-  const patch = `diff --git a/helper b/helper\nGIT binary patch\nliteral 10\n${"z".repeat(2_100_000)}\n`;
+  const patch = `diff --git a/helper b/helper\nindex 1111111..2222222 100755\nGIT binary patch\nliteral 10\n${"z".repeat(9_000_000)}\n\ndiff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n`;
   const tg = fakeTg({
     "pr view 13 -R alice.example/repo --comments --checks --json": {
       stdout: JSON.stringify(view),
     },
-    "pr diff 13 -R alice.example/repo --json": {
-      stdout: JSON.stringify({ patch }),
+    "pr view 13 -R alice.example/repo --json": {
+      stdout: JSON.stringify(view),
+    },
+    "pr diff 13 -R alice.example/repo --no-pager --color=never": {
+      stdout: patch,
     },
   });
   return Effect.gen(function* () {
@@ -313,7 +321,61 @@ it.effect("reads a pull request whose binary diff exceeds two megabytes", () => 
       number: 13,
     };
     const detail = yield* provider.getChangeRequest(reference);
+    assert.strictEqual(detail.changedFiles, 2);
+    assert.strictEqual(detail.additions, 1);
+    assert.strictEqual(detail.deletions, 1);
+    const diff = yield* provider.getDiff(reference);
+    assert.strictEqual(diff.truncated, false);
+    assert.include(diff.patch, "Binary files a/helper and b/helper differ");
+    assert.include(diff.patch, "+new");
+    assert.notInclude(diff.patch, "GIT binary patch");
+    assert.isBelow(diff.patch.length, 1_000);
+  }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
+});
+
+it.effect("returns a truncated diff when the raw patch hits the output limit", () => {
+  const pull = {
+    rkey: "14",
+    uri: "at://did:plc:repo/org.tangled.track.ticket/14",
+    title: "Diff over the cap",
+    state: "open",
+    author: { did: "did:plc:alice", handle: "alice.example" },
+    createdAt: "2026-10-14T12:00:00Z",
+    updatedAt: "2026-10-14T12:00:00Z",
+    commentCount: 0,
+    sourceBranch: "feature",
+    targetBranch: "main",
+    head: "headsha",
+    labels: [],
+    assignees: [],
+  };
+  const view = { ...pull, body: "", comments: [] };
+  const patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\n";
+  const tg = fakeTg({
+    "pr view 14 -R alice.example/repo --comments --checks --json": {
+      stdout: JSON.stringify(view),
+    },
+    "pr view 14 -R alice.example/repo --json": {
+      stdout: JSON.stringify(view),
+    },
+    "pr diff 14 -R alice.example/repo --no-pager --color=never": {
+      stdout: patch,
+      truncated: true,
+    },
+  });
+  return Effect.gen(function* () {
+    const provider = yield* Provider.make;
+    const reference = {
+      cwd: "/repo",
+      host: "tangled.org",
+      repository: "alice.example/repo",
+      number: 14,
+    };
+    const detail = yield* provider.getChangeRequest(reference);
     assert.strictEqual(detail.changedFiles, 1);
+    const diff = yield* provider.getDiff(reference);
+    assert.strictEqual(diff.truncated, true);
+    assert.include(diff.patch, "+new");
   }).pipe(Effect.provide(Cli.layer.pipe(Layer.provideMerge(tg.layer))));
 });
 
@@ -499,7 +561,7 @@ it.effect("reports only the current head's checks and keeps the latest workflow 
       stdout: JSON.stringify(view),
     },
     "pr view 11 -R alice.example/repo --json": { stdout: JSON.stringify(view) },
-    "pr diff 11 -R alice.example/repo --json": { stdout: JSON.stringify({ patch: "" }) },
+    "pr diff 11 -R alice.example/repo --no-pager --color=never": { stdout: "" },
     "pr checks 11 -R alice.example/repo --json": { stdout: JSON.stringify(pipelines) },
   });
   return Effect.gen(function* () {

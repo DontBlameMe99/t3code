@@ -4,6 +4,7 @@
  * @module source-control-tangled/server/tangledPulls
  */
 import * as Schema from "effect/Schema";
+import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 
 export const TangledAuthorSchema = Schema.Struct({
   did: Schema.String,
@@ -118,9 +119,75 @@ export const TangledViewSchema = Schema.Struct({
 });
 export type TangledView = typeof TangledViewSchema.Type;
 
-export const TangledPullDiffSchema = Schema.Struct({
-  patch: Schema.String,
-});
+const GIT_HEADER_PATHS = /^("(?:[^"\\]|\\.)*"|a\/.*?) ("(?:[^"\\]|\\.)*"|b\/.*)$/u;
+const BINARY_PATCH_LINE = "GIT binary patch";
+
+function binarySummary(headerLines: ReadonlyArray<string>): string | null {
+  const header = headerLines[0];
+  if (header === undefined || !header.startsWith("diff --git ")) return null;
+  const paths = header.slice("diff --git ".length);
+  const newFile = headerLines.some((line) => line.startsWith("new file mode "));
+  const deleted = headerLines.some((line) => line.startsWith("deleted file mode "));
+  const fromLine = headerLines.find((line) => /^(?:rename|copy) from /u.test(line));
+  const toLine = headerLines.find((line) => /^(?:rename|copy) to /u.test(line));
+  let from: string | undefined;
+  let to: string | undefined;
+  if (fromLine !== undefined && toLine !== undefined) {
+    const oldPath = unquoteGitPatchPath(fromLine.replace(/^(?:rename|copy) from /u, ""));
+    const newPath = unquoteGitPatchPath(toLine.replace(/^(?:rename|copy) to /u, ""));
+    from = quoteGitPatchPath(`a/${oldPath}`);
+    to = quoteGitPatchPath(`b/${newPath}`);
+  } else {
+    const middle = (paths.length - 1) / 2;
+    if (
+      Number.isInteger(middle) &&
+      paths.startsWith("a/") &&
+      paths.startsWith(" b/", middle) &&
+      paths.slice(2, middle) === paths.slice(middle + 3)
+    ) {
+      from = paths.slice(0, middle);
+      to = paths.slice(middle + 1);
+    } else {
+      const match = GIT_HEADER_PATHS.exec(paths);
+      if (match !== null) {
+        from = match[1];
+        to = match[2];
+      }
+    }
+  }
+  if (from === undefined || to === undefined) return null;
+  if (newFile) from = "/dev/null";
+  if (deleted) to = "/dev/null";
+  return `Binary files ${from} and ${to} differ`;
+}
+
+/**
+ * `tg pr diff` embeds Git's base85 binary payloads. Replace their bytes with Git's one-line
+ * binary notice so they neither travel to clients nor inflate the read.
+ */
+export function stripBinaryPatches(patch: string): string {
+  if (!patch.includes(BINARY_PATCH_LINE)) return patch;
+  const lines = patch.split("\n");
+  const kept: Array<string> = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index]!;
+    if (line !== BINARY_PATCH_LINE) {
+      kept.push(line);
+      index += 1;
+      continue;
+    }
+    let headerStart = kept.length - 1;
+    while (headerStart > 0 && !kept[headerStart]!.startsWith("diff --git ")) headerStart -= 1;
+    const summary = binarySummary(kept.slice(headerStart));
+    if (summary !== null) kept.push(summary);
+    index += 1;
+    while (index < lines.length && !/^(?:diff --git |From |-- $)/u.test(lines[index]!)) {
+      index += 1;
+    }
+  }
+  return kept.join("\n");
+}
 
 /** A pull request the provider reads, normalized from a `tg` item or view. */
 export interface TangledPull {

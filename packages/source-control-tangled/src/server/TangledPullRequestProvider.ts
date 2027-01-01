@@ -37,7 +37,7 @@ import {
   pullNumber,
   TangledItemListSchema,
   TangledPipelineListSchema,
-  TangledPullDiffSchema,
+  stripBinaryPatches,
   TangledViewSchema,
   type TangledAuthor,
   type TangledPipeline,
@@ -46,6 +46,8 @@ import {
 } from "./tangledPulls.ts";
 
 const KIND = SourceControlProviderKind.make("tangled");
+// `tg pr diff` embeds binary patches, so allow enough to read and strip a large binary file.
+const DIFF_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 
 const ACTIONS = ["merge", "close", "reopen"] as const satisfies ReadonlyArray<PullRequestAction>;
 const MERGE_METHODS = [
@@ -219,16 +221,14 @@ export const make = Effect.gen(function* () {
     readonly repository: string;
     readonly rkey: string;
   }) {
-    return yield* cli
-      .runJson({
+    const result = yield* cli
+      .runText({
         cwd: input.cwd,
-        args: ["pr", "diff", input.rkey, "-R", input.repository],
-        schema: TangledPullDiffSchema,
+        args: ["pr", "diff", input.rkey, "-R", input.repository, "--no-pager", "--color=never"],
+        maxOutputBytes: DIFF_MAX_OUTPUT_BYTES,
       })
-      .pipe(
-        Effect.map((result) => result.patch),
-        Effect.mapError((cause) => cliFailure(input.operation, cause)),
-      );
+      .pipe(Effect.mapError((cause) => cliFailure(input.operation, cause)));
+    return { patch: stripBinaryPatches(result.stdout), truncated: result.truncated };
   });
 
   const terminalSeen = new Map<string, string>();
@@ -517,7 +517,7 @@ export const make = Effect.gen(function* () {
       }).pipe(
         Effect.flatMap(({ view, pull }) =>
           Effect.gen(function* () {
-            const [patch, mergedAt, closedAt] = yield* Effect.all(
+            const [diff, mergedAt, closedAt] = yield* Effect.all(
               [
                 readDiff({
                   operation: "getChangeRequest",
@@ -530,7 +530,7 @@ export const make = Effect.gen(function* () {
               ],
               { concurrency: 3 },
             );
-            const stats = diffStats(patch);
+            const stats = diffStats(diff.patch);
             const checks = checksFromPipelines(view.pipelines ?? [], pull.head, input.repository);
             const checksState = checksStateOf(checks);
             return {
@@ -643,9 +643,9 @@ export const make = Effect.gen(function* () {
             rkey: String(input.number),
           }),
         ),
-        Effect.map((patch) => ({
+        Effect.map(({ patch, truncated }) => ({
           patch,
-          truncated: false,
+          truncated,
           nextCursor: null,
         })),
       ),
